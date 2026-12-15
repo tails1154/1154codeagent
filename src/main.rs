@@ -1514,6 +1514,25 @@ mod approval_tests {
             "decline"
         );
     }
+
+    #[test]
+    fn standard_shell_cwd_cannot_escape_workspace() {
+        let workspace = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let mut config = config(SecurityProfile::Standard);
+        config.workspace = workspace.path().to_path_buf();
+        assert!(permitted_command_cwd(&config, Some(workspace.path().to_str().unwrap())).is_ok());
+        assert!(permitted_command_cwd(&config, Some(outside.path().to_str().unwrap())).is_err());
+    }
+
+    #[test]
+    fn allow_all_shell_cwd_can_use_system_path() {
+        let workspace = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let mut config = config(SecurityProfile::AllowAll);
+        config.workspace = workspace.path().to_path_buf();
+        assert!(permitted_command_cwd(&config, Some(outside.path().to_str().unwrap())).is_ok());
+    }
 }
 
 fn wait_for_response<R: std::io::BufRead>(reader: &mut R, id: u64) -> Result<serde_json::Value> {
@@ -2075,6 +2094,33 @@ fn request_agent_completion(
         .context("decoding llama-server response")
 }
 
+fn permitted_command_cwd(config: &Config, requested: Option<&str>) -> Result<PathBuf> {
+    let requested = requested
+        .map(PathBuf::from)
+        .unwrap_or_else(|| config.workspace.clone());
+    let cwd = fs::canonicalize(&requested).with_context(|| {
+        format!(
+            "resolving command working directory {}",
+            requested.display()
+        )
+    })?;
+    if matches!(config.security, SecurityProfile::Standard) {
+        let workspace = fs::canonicalize(&config.workspace).with_context(|| {
+            format!(
+                "resolving workspace directory {}",
+                config.workspace.display()
+            )
+        })?;
+        if !cwd.starts_with(&workspace) {
+            anyhow::bail!(
+                "Standard mode only permits command working directories inside {}",
+                workspace.display()
+            );
+        }
+    }
+    Ok(cwd)
+}
+
 fn execute_agent_tool(
     name: &str,
     args: &serde_json::Value,
@@ -2091,10 +2137,7 @@ fn execute_agent_tool(
             {
                 return Ok(policy::UntrustedToolOutput::new("policy", reason));
             }
-            let cwd = args["cwd"]
-                .as_str()
-                .map(PathBuf::from)
-                .unwrap_or_else(|| config.workspace.clone());
+            let cwd = permitted_command_cwd(config, args["cwd"].as_str())?;
             let output = std::process::Command::new("sh")
                 .arg("-c")
                 .arg(command)
@@ -2242,10 +2285,7 @@ fn execute_agent_tool(
             {
                 return Ok(policy::UntrustedToolOutput::new("policy", reason));
             }
-            let cwd = args["cwd"]
-                .as_str()
-                .map(PathBuf::from)
-                .unwrap_or_else(|| config.workspace.clone());
+            let cwd = permitted_command_cwd(config, args["cwd"].as_str())?;
             let id = processes.start(command, &cwd)?;
             Ok(policy::UntrustedToolOutput::new(
                 "process",
