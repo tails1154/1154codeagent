@@ -340,7 +340,7 @@ async fn list_sessions() -> Result<Json<Vec<SessionRecord>>, (StatusCode, String
 
 async fn get_config(
     State(config): State<Arc<RwLock<Config>>>,
-) -> Result<Json<Config>, (StatusCode, String)> {
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let config = config
         .read()
         .map_err(|_| {
@@ -350,7 +350,11 @@ async fn get_config(
             )
         })?
         .clone();
-    Ok(Json(config))
+    let display_name = workspace_agent_name(&config.workspace, &config.agent_name);
+    let mut value = serde_json::to_value(config)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    value["display_name"] = serde_json::Value::String(display_name);
+    Ok(Json(value))
 }
 
 async fn update_config(
@@ -714,6 +718,18 @@ fn save_session(session: &SessionRecord) -> Result<()> {
     Ok(())
 }
 
+fn workspace_agent_name(workspace: &Path, fallback: &str) -> String {
+    let Ok(identity) = fs::read_to_string(workspace.join("IDENTITY.md")) else {
+        return fallback.to_owned();
+    };
+    identity
+        .lines()
+        .find_map(|line| line.strip_prefix("Name:").map(str::trim))
+        .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("not chosen yet"))
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| fallback.to_owned())
+}
+
 fn generate_session_title(config: &Config, user_message: &str, response: &str) -> Result<String> {
     let prompt = format!(
         "Create a concise title of 3 to 7 words for this coding-agent conversation. Return only the title, with no quotes, Markdown, numbering, or explanation.\n\nUser:\n{}\n\nAssistant:\n{}",
@@ -800,7 +816,7 @@ function line(kind,text){const wasBottom=atBottom();const e=document.createEleme
 function status(text){const wasBottom=atBottom();if(!statusLine){statusLine=document.createElement('div');log.append(statusLine)}statusLine.className='status active';statusLine.textContent=text;follow(wasBottom)}
 const loaderStatus=status;status=function(text){if(/^(running|tool|approval)\b/.test(text)){const wasBottom=atBottom();const event=document.createElement('div');event.className='status tool-event';event.textContent=text;log.append(event);statusLine=null;follow(wasBottom);return}loaderStatus(text)};
 const ws=new WebSocket(`ws://${location.host}/ws${sessionId?'?session='+encodeURIComponent(sessionId):''}`);ws.onopen=()=>{$('connection').textContent='connected';if(configured&&!bootstrapStarted)ws.send('\0BOOTSTRAP')};ws.onclose=()=>{$('connection').textContent='offline'};
-ws.onmessage=e=>{let x=e.data;if(x.startsWith('\0HISTORY ')){try{JSON.parse(x.slice(9)).forEach(m=>line(m.role==='user'?'you':'agent',m.content||''))}catch(_){}return}if(x.startsWith('\0STATUS ')){status(x.slice(8));return}if(x.startsWith('\0REASONING ')){if(!reasoning){reasoning=line('status','Reasoning: ')}reasoning.dataset.raw+=x.slice(11);reasoning.innerHTML=renderMarkdown(reasoning.dataset.raw);return}if(x==='\0DONE'){if(statusLine){statusLine.className='status';statusLine.textContent='';}current=null;reasoning=null;busy=false;input.disabled=false;loadSessions();return}if(x.startsWith('\0ERROR ')){status(x.slice(7));statusLine.className='status';current=null;reasoning=null;busy=false;input.disabled=false;return}if(!current)current=line('agent','');const wasBottom=atBottom();current.dataset.raw+=x;current.innerHTML=renderMarkdown(current.dataset.raw);follow(wasBottom)};
+ws.onmessage=e=>{let x=e.data;if(x.startsWith('\0HISTORY ')){try{JSON.parse(x.slice(9)).forEach(m=>line(m.role==='user'?'you':'agent',m.content||''))}catch(_){}return}if(x.startsWith('\0STATUS ')){status(x.slice(8));return}if(x.startsWith('\0REASONING ')){if(!reasoning){reasoning=line('status','Reasoning: ')}reasoning.dataset.raw+=x.slice(11);reasoning.innerHTML=renderMarkdown(reasoning.dataset.raw);return}if(x==='\0DONE'){if(statusLine){statusLine.className='status';statusLine.textContent='';}fetch('/api/config').then(r=>r.json()).then(c=>setAgentDisplay(c.display_name||c.agent_name)).catch(()=>{});current=null;reasoning=null;busy=false;input.disabled=false;loadSessions();return}if(x.startsWith('\0ERROR ')){status(x.slice(7));statusLine.className='status';current=null;reasoning=null;busy=false;input.disabled=false;return}if(!current)current=line('agent','');const wasBottom=atBottom();current.dataset.raw+=x;current.innerHTML=renderMarkdown(current.dataset.raw);follow(wasBottom)};
 $('chatForm').onsubmit=e=>{e.preventDefault();let x=input.value.trim();if(!x||ws.readyState!==1||busy)return;line('you',x);ws.send(x);input.value='';busy=true;input.disabled=true};
 $('attach').onclick=()=>$('file').click();$('file').onchange=()=>{let file=$('file').files[0];if(!file)return;let data=new FormData();data.append('file',file);status('Uploading '+file.name+'...');fetch('/api/upload',{method:'POST',body:data}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(x=>status('Uploaded '+x.uploaded.join(', '))).catch(e=>status('Upload failed: '+e.message))};
 function show(which){$('chatView').classList.toggle('active',which==='chat');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?agentDisplay+' — Chat':'Settings';if(which==='chat')input.focus()}
@@ -809,7 +825,7 @@ function loadSessions(){fetch('/api/sessions').then(r=>r.json()).then(items=>{$(
 $('newChat').onclick=()=>location.href='/';loadSessions();
 function loadModels(){fetch('/api/models').then(r=>r.json()).then(items=>{$('models').replaceChildren(...items.map(x=>{let o=document.createElement('option');o.value=x;return o}))}).catch(()=>{})}
 $('provider').onchange=loadModels;loadModels();
-fetch('/api/config').then(r=>r.json()).then(c=>{setAgentDisplay(c.agent_name);bootstrapStarted=!!c.bootstrap_started;$('agentName').value=c.agent_name;$('provider').value=c.model.provider;$('baseUrl').value=c.model.base_url;$('model').value=c.model.model;$('security').value=c.security;$('mcpServers').value=JSON.stringify(c.mcp_servers||[],null,2);configured=c.configured&&c.verified;if(!configured){show('settings');status('Finish provider setup, save settings, then test the connection')}else if(ws.readyState===1&&!bootstrapStarted)ws.send('\0BOOTSTRAP')});
+fetch('/api/config').then(r=>r.json()).then(c=>{setAgentDisplay(c.display_name||c.agent_name);bootstrapStarted=!!c.bootstrap_started;$('agentName').value=c.agent_name;$('provider').value=c.model.provider;$('baseUrl').value=c.model.base_url;$('model').value=c.model.model;$('security').value=c.security;$('mcpServers').value=JSON.stringify(c.mcp_servers||[],null,2);configured=c.configured&&c.verified;if(!configured){show('settings');status('Finish provider setup, save settings, then test the connection')}else if(ws.readyState===1&&!bootstrapStarted)ws.send('\0BOOTSTRAP')});
 $('save').onclick=()=>{let mcp;try{mcp=JSON.parse($('mcpServers').value||'[]');if(!Array.isArray(mcp))throw Error('MCP servers must be a JSON array')}catch(e){$('saved').textContent=e.message;return}fetch('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({agent_name:$('agentName').value,provider:$('provider').value,base_url:$('baseUrl').value,model:$('model').value,security:$('security').value,mcp_servers:mcp})}).then(r=>{if(!r.ok)throw Error('save failed');return r.json()}).then(()=>{setAgentDisplay($('agentName').value);configured=false;$('saved').textContent='Saved. Test connection next.';setTimeout(()=>$('saved').textContent='',2200)}).catch(e=>$('saved').textContent=e.message)};
 $('test').onclick=()=>{ $('test').disabled=true;$('saved').textContent='Testing...';fetch('/api/test',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>{configured=true;$('saved').textContent='Verified OK';if(ws.readyState===1)ws.send('\0BOOTSTRAP')}).catch(e=>$('saved').textContent='Test failed: '+e.message).finally(()=>$('test').disabled=false)};
 fetch('/api/config').then(r=>r.json()).then(c=>renderMcp(c.mcp_servers||[]));$('save').addEventListener('click',()=>{mcpInput.value=JSON.stringify(collectMcp())},true);
