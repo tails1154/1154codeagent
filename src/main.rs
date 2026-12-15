@@ -1,10 +1,16 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use crossterm::{
-    cursor,
     event::{self, Event, KeyCode, KeyEventKind},
-    execute,
-    terminal::{self, ClearType},
+    execute, terminal,
+};
+use ratatui::{
+    Terminal,
+    backend::CrosstermBackend,
+    layout::{Constraint, Direction, Layout},
+    style::{Color, Style},
+    text::{Line, Span, Text},
+    widgets::{Block, Borders, Paragraph, Wrap},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -14,6 +20,7 @@ use std::{
 };
 
 mod policy;
+mod process;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -294,6 +301,7 @@ fn run_agent(task: &str) -> Result<()> {
         serde_json::json!({ "role": "system", "content": system }),
         serde_json::json!({ "role": "user", "content": task }),
     ];
+    let mut processes = process::ProcessManager::new();
     append_memory(&config.workspace, "user task", task)?;
 
     for step in 1..=8 {
@@ -318,7 +326,7 @@ fn run_agent(task: &str) -> Result<()> {
             let arguments = call["function"]["arguments"].as_str().unwrap_or("{}");
             let args: serde_json::Value = serde_json::from_str(arguments)
                 .with_context(|| format!("invalid arguments for tool {name}"))?;
-            let result = execute_agent_tool(name, &args, &config)?;
+            let result = execute_agent_tool(name, &args, &config, &mut processes)?;
             let rendered = result.render_for_model();
             append_memory(&config.workspace, "tool output", &rendered)?;
             messages.push(serde_json::json!({
@@ -365,6 +373,47 @@ fn request_agent_completion(
                 }
             }
         }
+        ,
+        {
+            "type": "function",
+            "function": {
+                "name": "process_start",
+                "description": "Start a persistent interactive shell process.",
+                "parameters": {
+                    "type": "object",
+                    "properties": { "command": { "type": "string" }, "cwd": { "type": "string" } },
+                    "required": ["command"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "process_write",
+                "description": "Write text to a persistent process stdin and return available output.",
+                "parameters": {
+                    "type": "object",
+                    "properties": { "id": { "type": "string" }, "input": { "type": "string" } },
+                    "required": ["id", "input"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "process_poll",
+                "description": "Read output currently available from a persistent process.",
+                "parameters": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "process_terminate",
+                "description": "Terminate a persistent process when it is no longer needed.",
+                "parameters": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }
+            }
+        }
     ]);
     let body = serde_json::json!({
         "model": config.model.model,
@@ -388,6 +437,7 @@ fn execute_agent_tool(
     name: &str,
     args: &serde_json::Value,
     config: &Config,
+    processes: &mut process::ProcessManager,
 ) -> Result<policy::UntrustedToolOutput> {
     match name {
         "shell" => {
@@ -436,6 +486,55 @@ fn execute_agent_tool(
                 results.join("\n"),
             ))
         }
+        "process_start" => {
+            let command = args["command"]
+                .as_str()
+                .context("process_start.command must be a string")?;
+            if let policy::ShellDecision::RedirectToTrash { reason } =
+                policy::check_shell_command(command)
+            {
+                return Ok(policy::UntrustedToolOutput::new("policy", reason));
+            }
+            let cwd = args["cwd"]
+                .as_str()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| config.workspace.clone());
+            let id = processes.start(command, &cwd)?;
+            Ok(policy::UntrustedToolOutput::new(
+                "process",
+                format!("started {id}\n{}", processes.poll(&id)),
+            ))
+        }
+        "process_write" => {
+            let id = args["id"]
+                .as_str()
+                .context("process_write.id must be a string")?;
+            let input = args["input"]
+                .as_str()
+                .context("process_write.input must be a string")?;
+            Ok(policy::UntrustedToolOutput::new(
+                "process",
+                processes.write(id, input)?,
+            ))
+        }
+        "process_poll" => {
+            let id = args["id"]
+                .as_str()
+                .context("process_poll.id must be a string")?;
+            Ok(policy::UntrustedToolOutput::new(
+                "process",
+                processes.poll(id),
+            ))
+        }
+        "process_terminate" => {
+            let id = args["id"]
+                .as_str()
+                .context("process_terminate.id must be a string")?;
+            Ok(policy::UntrustedToolOutput::new(
+                "process",
+                processes.terminate(id)?,
+            ))
+        }
         _ => Ok(policy::UntrustedToolOutput::new(
             "policy",
             format!("unknown tool: {name}"),
@@ -446,16 +545,28 @@ fn execute_agent_tool(
 fn run_tui(config: &Config) -> Result<()> {
     let mut stdout = io::stdout();
     terminal::enable_raw_mode()?;
-    execute!(stdout, terminal::EnterAlternateScreen, cursor::Hide)?;
-    let result = tui_loop(config, &mut stdout);
+    execute!(
+        stdout,
+        terminal::EnterAlternateScreen,
+        terminal::DisableLineWrap
+    )?;
+    let backend = CrosstermBackend::new(stdout);
+    let mut tui = Terminal::new(backend)?;
+    let result = tui_loop(config, &mut tui);
     terminal::disable_raw_mode()?;
-    execute!(stdout, terminal::LeaveAlternateScreen, cursor::Show)?;
+    execute!(
+        tui.backend_mut(),
+        terminal::LeaveAlternateScreen,
+        terminal::EnableLineWrap
+    )?;
+    tui.show_cursor()?;
     result
 }
 
-fn tui_loop(config: &Config, stdout: &mut io::Stdout) -> Result<()> {
+fn tui_loop(config: &Config, tui: &mut Terminal<CrosstermBackend<io::Stdout>>) -> Result<()> {
     let mut input = String::new();
     let mut transcript: Vec<(String, String)> = Vec::new();
+    let mut scroll = 0usize;
     if !config.workspace.join(".bootstrap-complete").exists() {
         let intro = provider_turn(
             config,
@@ -466,7 +577,7 @@ fn tui_loop(config: &Config, stdout: &mut io::Stdout) -> Result<()> {
         fs::write(config.workspace.join(".bootstrap-complete"), "completed\n")?;
     }
     loop {
-        draw_tui(stdout, config, &transcript, &input)?;
+        draw_tui(tui, config, &transcript, &input, scroll)?;
         if event::poll(std::time::Duration::from_millis(100))? {
             if let Event::Key(key) = event::read()? {
                 if key.kind != KeyEventKind::Press {
@@ -474,6 +585,10 @@ fn tui_loop(config: &Config, stdout: &mut io::Stdout) -> Result<()> {
                 }
                 match key.code {
                     KeyCode::Char('q') if input.is_empty() => break,
+                    KeyCode::Up => scroll = scroll.saturating_add(1),
+                    KeyCode::Down => scroll = scroll.saturating_sub(1),
+                    KeyCode::PageUp => scroll = scroll.saturating_add(8),
+                    KeyCode::PageDown => scroll = scroll.saturating_sub(8),
                     KeyCode::Char(c) => input.push(c),
                     KeyCode::Backspace => {
                         input.pop();
@@ -499,24 +614,48 @@ fn tui_loop(config: &Config, stdout: &mut io::Stdout) -> Result<()> {
 }
 
 fn draw_tui(
-    stdout: &mut io::Stdout,
+    tui: &mut Terminal<CrosstermBackend<io::Stdout>>,
     config: &Config,
     transcript: &[(String, String)],
     input: &str,
+    scroll: usize,
 ) -> Result<()> {
-    execute!(
-        stdout,
-        terminal::Clear(ClearType::All),
-        cursor::MoveTo(0, 0)
-    )?;
-    println!("TailsCode — {}  (Enter: send, q: quit)", config.agent_name);
-    println!("{}", "─".repeat(72));
-    for (role, content) in transcript.iter().rev().take(12).rev() {
-        println!("[{role}]\n{content}\n");
+    let mut lines = Vec::new();
+    for (role, content) in transcript {
+        lines.push(Line::from(Span::styled(
+            format!("[{role}]"),
+            Style::default().fg(if role == "agent" {
+                Color::Cyan
+            } else {
+                Color::Yellow
+            }),
+        )));
+        lines.extend(content.lines().map(Line::from));
+        lines.push(Line::raw(""));
     }
-    println!("{}", "─".repeat(72));
-    print!("> {input}");
-    io::Write::flush(stdout)?;
+    tui.draw(|frame| {
+        let layout = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(1), Constraint::Length(3)])
+            .split(frame.area());
+        let transcript = Paragraph::new(Text::from(lines))
+            .block(
+                Block::default()
+                    .title(format!(
+                        " TailsCode — {} (↑/↓ scroll, Enter send, q quit) ",
+                        config.agent_name
+                    ))
+                    .borders(Borders::ALL),
+            )
+            .wrap(Wrap { trim: false })
+            .scroll((scroll as u16, 0));
+        let input_len = input.chars().count() as u16;
+        let input_widget = Paragraph::new(format!("> {input}"))
+            .block(Block::default().title(" Input ").borders(Borders::ALL));
+        frame.render_widget(transcript, layout[0]);
+        frame.render_widget(input_widget, layout[1]);
+        frame.set_cursor_position((layout[1].x + 2 + input_len, layout[1].y + 1));
+    })?;
     Ok(())
 }
 
@@ -695,30 +834,17 @@ fn setup(args: SetupArgs) -> Result<()> {
             ProviderKind::LlamaServer
         }
     });
-    let llama_url = args
-        .llama_url
-        .unwrap_or_else(|| prompt("llama-server URL", "http://127.0.0.1:8080/v1"));
+    let llama_url = match provider {
+        ProviderKind::LlamaServer => args
+            .llama_url
+            .unwrap_or_else(|| prompt("llama-server URL", "http://127.0.0.1:8080/v1")),
+        ProviderKind::CodexAppServer => "codex://app-server".into(),
+    };
     let model = args
         .model
-        .unwrap_or_else(|| prompt("Model name", "local-model"));
-    let workspace = args.workspace.unwrap_or_else(|| {
-        let default = state.join("workspace");
-        if interactive {
-            PathBuf::from(prompt(
-                "Workspace directory",
-                &default.display().to_string(),
-            ))
-        } else {
-            default
-        }
-    });
-    let security = args.security.unwrap_or_else(|| {
-        if interactive {
-            prompt_security()
-        } else {
-            SecurityProfile::Standard
-        }
-    });
+        .unwrap_or_else(|| prompt_model(provider, &llama_url));
+    let workspace = args.workspace.unwrap_or_else(|| state.join("workspace"));
+    let security = args.security.unwrap_or(SecurityProfile::Standard);
 
     fs::create_dir_all(&workspace)
         .with_context(|| format!("creating workspace {}", workspace.display()))?;
@@ -773,7 +899,12 @@ fn setup(args: SetupArgs) -> Result<()> {
     println!("Config:    {}", config_path.display());
     println!("Workspace: {}", workspace.display());
     println!("Security:  {:?}", config.security);
-    println!("Run `tailscode chat` to open the agent TUI.");
+    if interactive {
+        println!("Starting your agent bootstrap...\n");
+        run_tui(&config)?;
+    } else {
+        println!("Run `tailscode chat` to open the agent TUI.");
+    }
     Ok(())
 }
 
@@ -874,15 +1005,54 @@ fn prompt_provider() -> ProviderKind {
     }
 }
 
-fn prompt_security() -> SecurityProfile {
-    loop {
-        let value = prompt("Security (standard/hardened/allow-all)", "standard");
-        match value.to_ascii_lowercase().as_str() {
-            "standard" => return SecurityProfile::Standard,
-            "hardened" => return SecurityProfile::Hardened,
-            "allow-all" | "allow_all" => return SecurityProfile::AllowAll,
-            _ => println!("Choose standard, hardened, or allow-all."),
+fn prompt_model(provider: ProviderKind, llama_url: &str) -> String {
+    let choices = match provider {
+        ProviderKind::CodexAppServer => vec![
+            ("default", "Codex account default (recommended)"),
+            ("gpt-5.6-luna", "Codex Luna"),
+            ("gpt-5.5-codex", "Codex coding model"),
+        ],
+        ProviderKind::LlamaServer => {
+            let endpoint = format!("{}/models", llama_url.trim_end_matches('/'));
+            let discovered = reqwest::blocking::get(endpoint)
+                .ok()
+                .and_then(|response| response.json::<serde_json::Value>().ok())
+                .and_then(|value| value["data"].as_array().cloned())
+                .map(|models| {
+                    models
+                        .into_iter()
+                        .filter_map(|model| model["id"].as_str().map(ToOwned::to_owned))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if discovered.is_empty() {
+                vec![("local-model", "Use the model configured in llama-server")]
+            } else {
+                return choose_model(&discovered);
+            }
         }
+    };
+    choose_model(
+        &choices
+            .iter()
+            .map(|(name, _)| (*name).to_owned())
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn choose_model(models: &[String]) -> String {
+    println!("Choose a model:");
+    for (index, model) in models.iter().enumerate() {
+        println!("  {}. {}", index + 1, model);
+    }
+    loop {
+        let answer = prompt("Model number", "1");
+        if let Ok(index) = answer.parse::<usize>() {
+            if let Some(model) = models.get(index.saturating_sub(1)) {
+                return model.clone();
+            }
+        }
+        println!("Choose one of the listed model numbers.");
     }
 }
 
