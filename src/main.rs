@@ -1,10 +1,11 @@
 use anyhow::{Context, Result};
 use axum::{
-    Router,
+    Json, Router,
     extract::{
         State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
+    http::StatusCode,
     response::Html,
     routing::get,
 };
@@ -27,7 +28,10 @@ use std::{
     io::{self, BufRead, IsTerminal, Write},
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::{
+        Arc, RwLock,
+        mpsc::{self, Receiver, TryRecvError},
+    },
 };
 
 mod policy;
@@ -82,6 +86,8 @@ enum Command {
     },
     /// Move paths to the operating system trash.
     Trash { paths: Vec<PathBuf> },
+    /// Stop the service and remove installed TailsCode state and binaries.
+    Uninstall,
 }
 
 #[derive(Subcommand, Debug)]
@@ -138,6 +144,15 @@ enum StreamEvent {
     Finished(std::result::Result<String, String>),
 }
 
+#[derive(Deserialize)]
+struct ConfigUpdate {
+    agent_name: Option<String>,
+    provider: Option<ProviderKind>,
+    base_url: Option<String>,
+    model: Option<String>,
+    security: Option<SecurityProfile>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct ModelConfig {
     provider: ProviderKind,
@@ -164,6 +179,7 @@ fn main() -> Result<()> {
         Command::Memory { note } => memory_note(&note),
         Command::Shell { command, cwd } => shell(&command, cwd.as_deref()),
         Command::Trash { paths } => trash(&paths),
+        Command::Uninstall => uninstall(),
     }
 }
 
@@ -191,7 +207,7 @@ fn chat(message: Option<&str>, use_tui: bool) -> Result<()> {
 }
 
 fn web(bind: &str) -> Result<()> {
-    let config = load_config()?;
+    let config = Arc::new(RwLock::new(load_config()?));
     let address: SocketAddr = bind
         .parse()
         .with_context(|| format!("invalid web bind address: {bind}"))?;
@@ -204,6 +220,7 @@ fn web(bind: &str) -> Result<()> {
         let app = Router::new()
             .route("/", get(web_index))
             .route("/ws", get(web_socket))
+            .route("/api/config", get(get_config).post(update_config))
             .with_state(config);
         let listener = tokio::net::TcpListener::bind(address).await?;
         axum::serve(listener, app)
@@ -218,30 +235,90 @@ async fn web_index() -> Html<&'static str> {
 
 async fn web_socket(
     ws: WebSocketUpgrade,
-    State(config): State<Config>,
+    State(config): State<Arc<RwLock<Config>>>,
 ) -> impl axum::response::IntoResponse {
     ws.on_upgrade(move |socket| handle_web_socket(socket, config))
 }
 
-async fn handle_web_socket(mut socket: WebSocket, config: Config) {
+async fn get_config(
+    State(config): State<Arc<RwLock<Config>>>,
+) -> Result<Json<Config>, (StatusCode, String)> {
+    let config = config
+        .read()
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "config lock poisoned".to_owned(),
+            )
+        })?
+        .clone();
+    Ok(Json(config))
+}
+
+async fn update_config(
+    State(config): State<Arc<RwLock<Config>>>,
+    Json(update): Json<ConfigUpdate>,
+) -> Result<Json<Config>, (StatusCode, String)> {
+    let mut config = config.write().map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "config lock poisoned".to_owned(),
+        )
+    })?;
+    if let Some(value) = update.agent_name.filter(|value| !value.trim().is_empty()) {
+        config.agent_name = value;
+    }
+    if let Some(value) = update.provider {
+        config.model.provider = value;
+    }
+    if let Some(value) = update.base_url.filter(|value| !value.trim().is_empty()) {
+        config.model.base_url = value;
+    }
+    if let Some(value) = update.model.filter(|value| !value.trim().is_empty()) {
+        config.model.model = value;
+    }
+    if let Some(value) = update.security {
+        config.security = value;
+    }
+    let path = state_dir()
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .join("config.toml");
+    fs::write(
+        &path,
+        toml::to_string_pretty(&*config)
+            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?,
+    )
+    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    Ok(Json(config.clone()))
+}
+
+async fn handle_web_socket(mut socket: WebSocket, config: Arc<RwLock<Config>>) {
     while let Some(Ok(Message::Text(message))) = socket.recv().await {
         let user_message = message.to_string();
+        let Some(current_config) = cloned_config(&config) else {
+            let _ = socket
+                .send(Message::Text("\0ERROR config lock poisoned".into()))
+                .await;
+            continue;
+        };
         let is_bootstrap = user_message == "\0BOOTSTRAP";
-        if is_bootstrap && config.workspace.join(".bootstrap-complete").exists() {
+        if is_bootstrap
+            && current_config
+                .workspace
+                .join(".bootstrap-complete")
+                .exists()
+        {
             let _ = socket.send(Message::Text("\0DONE".into())).await;
             continue;
         }
-        if !is_bootstrap {
-            if let Err(error) = append_memory(&config.workspace, "user", &user_message) {
-                let _ = socket
-                    .send(Message::Text(
-                        format!("\0ERROR saving user message: {error}").into(),
-                    ))
-                    .await;
-                continue;
-            }
+        if !is_bootstrap && append_memory(&current_config.workspace, "user", &user_message).is_err()
+        {
+            let _ = socket
+                .send(Message::Text("\0ERROR saving user message".into()))
+                .await;
+            continue;
         }
-        let system = match workspace_context(&config.workspace) {
+        let system = match workspace_context(&current_config.workspace) {
             Ok(value) => value,
             Err(error) => {
                 let _ = socket
@@ -251,18 +328,22 @@ async fn handle_web_socket(mut socket: WebSocket, config: Config) {
             }
         };
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<String>();
-        let worker_config = config.clone();
+        let worker_config = current_config.clone();
         let worker_message = if is_bootstrap {
             "Read BOOTSTRAP.md and introduce yourself to the user. Ask only the questions it requests.".to_owned()
         } else {
             user_message.clone()
         };
         tokio::task::spawn_blocking(move || {
-            let result = provider_turn_stream(&worker_config, &system, &worker_message, |delta| {
-                sender
-                    .send(delta.to_owned())
-                    .map_err(|_| anyhow::anyhow!("browser disconnected"))
-            });
+            let result = if is_bootstrap {
+                provider_turn_stream(&worker_config, &system, &worker_message, |delta| {
+                    sender
+                        .send(delta.to_owned())
+                        .map_err(|_| anyhow::anyhow!("browser disconnected"))
+                })
+            } else {
+                run_web_agent(&worker_config, &worker_message, &sender)
+            };
             if let Err(error) = result {
                 let _ = sender.send(format!("\0ERROR {error}"));
             } else {
@@ -276,7 +357,11 @@ async fn handle_web_socket(mut socket: WebSocket, config: Config) {
         while let Some(chunk) = receiver.recv().await {
             let done = chunk == "\0DONE";
             let error = chunk.starts_with("\0ERROR ");
-            if !done && !error && !chunk.starts_with("\0STATUS ") {
+            if !done
+                && !error
+                && !chunk.starts_with("\0STATUS ")
+                && !chunk.starts_with("\0REASONING ")
+            {
                 response_text.push_str(&chunk);
             }
             if socket.send(Message::Text(chunk.into())).await.is_err() {
@@ -284,10 +369,15 @@ async fn handle_web_socket(mut socket: WebSocket, config: Config) {
             }
             if done || error {
                 if done {
-                    let _ = append_memory(&config.workspace, "agent", &response_text);
+                    let _ = append_memory(&current_config.workspace, "agent", &response_text);
                     if is_bootstrap {
-                        let _ =
-                            fs::write(config.workspace.join(".bootstrap-complete"), "completed\n");
+                        let _ = fs::write(
+                            current_config.workspace.join(".bootstrap-complete"),
+                            "completed\n",
+                        );
+                        let bootstrap = current_config.workspace.join("BOOTSTRAP.md");
+                        let archived = current_config.workspace.join("BOOTSTRAP.completed.md");
+                        let _ = fs::rename(bootstrap, archived);
                     }
                 }
                 break;
@@ -296,24 +386,38 @@ async fn handle_web_socket(mut socket: WebSocket, config: Config) {
     }
 }
 
+fn cloned_config(config: &Arc<RwLock<Config>>) -> Option<Config> {
+    config.read().ok().map(|value| value.clone())
+}
+
 const WEB_UI: &str = r##"<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TailsCode</title>
 <style>
-body{font:16px system-ui;background:#111;color:#eee;max-width:900px;margin:2rem auto;padding:0 1rem}
-#log{min-height:60vh;white-space:pre-wrap;border:1px solid #444;padding:1rem;border-radius:8px}
-.you{color:#f4c95d}.agent{color:#7dd3fc}.status{color:#999;font-style:italic}
-form{display:flex;gap:.5rem;margin-top:1rem}input{flex:1;padding:.8rem;background:#222;color:#fff;border:1px solid #555;border-radius:6px}button{padding:.8rem 1rem}
+:root{color-scheme:dark;--bg:#0b1020;--panel:#121a2d;--panel2:#18233b;--line:#293858;--text:#e8eefc;--muted:#91a0bd;--accent:#7dd3fc;--yellow:#f4c95d}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at top,#182544 0,#0b1020 42rem);color:var(--text);font:15px ui-sans-serif,system-ui,sans-serif;height:100vh}
+.shell{height:100%;display:grid;grid-template-columns:240px 1fr}.side{padding:24px 16px;border-right:1px solid var(--line);background:#0d1528}.brand{font-size:22px;font-weight:750;letter-spacing:-.03em;padding:0 10px 25px}.brand span{color:var(--accent)}
+nav button{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--muted);padding:12px 10px;border-radius:8px;cursor:pointer;font:inherit}nav button.active,nav button:hover{background:var(--panel2);color:var(--text)}.sidefoot{position:absolute;bottom:18px;color:var(--muted);font-size:12px;padding:10px}
+.main{min-width:0;display:flex;flex-direction:column}.top{height:72px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 30px}.top h1{font-size:18px;margin:0}.pill{color:var(--muted);font-size:12px}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#6ee7b7;margin-right:6px}
+.view{display:none;max-width:1000px;width:100%;margin:0 auto;padding:28px 30px;flex:1;min-height:0}.view.active{display:flex;flex-direction:column}.chatlog{overflow:auto;flex:1;padding:4px 0 24px}.msg{max-width:850px;margin:0 0 20px;white-space:pre-wrap;line-height:1.55}.msg .who{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:5px}.msg.agent{color:var(--text)}.msg.agent .who{color:var(--accent)}.msg.you .who{color:var(--yellow)}.status{color:var(--muted);font-size:13px;font-style:italic;margin:4px 0 15px}.status.active:before{content:'⠋';display:inline-block;margin-right:8px;color:var(--accent);animation:spin .8s steps(8) infinite}@keyframes spin{0%{content:'⠋'}12%{content:'⠙'}25%{content:'⠹'}37%{content:'⠸'}50%{content:'⠼'}62%{content:'⠴'}75%{content:'⠦'}87%{content:'⠧'}100%{content:'⠋'}}.composer{display:flex;gap:10px;background:var(--panel);border:1px solid var(--line);padding:10px;border-radius:12px}.composer input{flex:1;background:transparent;border:0;outline:0;color:var(--text);font:inherit;padding:8px}.button{border:1px solid #3b82a9;background:#164665;color:#e9f8ff;border-radius:8px;padding:8px 15px;cursor:pointer;font:inherit}.button:hover{background:#1c5b7e}
+.settings{display:grid;gap:16px;max-width:680px}.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px}.card h2{margin:0 0 5px;font-size:17px}.hint{color:var(--muted);font-size:13px;margin:0 0 18px}.field{display:grid;gap:6px;margin:14px 0}.field label{color:var(--muted);font-size:13px}.field input,.field select{width:100%;background:#0c1426;border:1px solid var(--line);border-radius:7px;color:var(--text);padding:10px;font:inherit}.actions{display:flex;gap:10px;align-items:center}.saved{color:#6ee7b7;font-size:13px}
+@media(max-width:700px){.shell{grid-template-columns:1fr}.side{height:auto;border-right:0;border-bottom:1px solid var(--line);padding:12px;display:flex;align-items:center;gap:10px}.brand{padding:0 8px}.sidefoot{display:none}nav{display:flex;flex:1}nav button{width:auto}.top{padding:0 18px}.view{padding:20px 16px}}
 </style>
-<h1>TailsCode</h1><div id="log"></div>
-<form><input autofocus placeholder="Message the agent"><button>Send</button></form>
+<div class="shell"><aside class="side"><div class="brand">Tails<span>Code</span></div><nav><button id="chatTab" class="active">Chat</button><button id="settingsTab">Settings</button></nav><div class="sidefoot">Local agent workspace</div></aside>
+<main class="main"><header class="top"><h1 id="title">Chat</h1><div class="pill"><i class="dot"></i><span id="connection">connecting</span></div></header>
+<section id="chatView" class="view active"><div id="log" class="chatlog"></div><form id="chatForm" class="composer"><input id="message" autofocus autocomplete="off" placeholder="Ask TailsCode to do something"><button class="button">Send</button></form></section>
+<section id="settingsView" class="view"><div class="settings"><div class="card"><h2>Agent connection</h2><p class="hint">These settings are saved to ~/.tailscode/config.toml and take effect on the next turn.</p><div class="field"><label for="agentName">Agent ID</label><input id="agentName"></div><div class="field"><label for="provider">Provider</label><select id="provider"><option value="llama-server">llama-server</option><option value="codex-app-server">Codex app-server</option></select></div><div class="field"><label for="baseUrl">llama-server URL</label><input id="baseUrl" placeholder="http://127.0.0.1:8080/v1"></div><div class="field"><label for="model">Model</label><input id="model" placeholder="gpt-5.6-luna or local model id"></div><div class="field"><label for="security">Security profile</label><select id="security"><option value="standard">Standard</option><option value="hardened">Hardened</option><option value="allow_all">Allow All (rm -rf still goes to trash)</option></select></div><div class="actions"><button id="save" class="button" type="button">Save settings</button><span id="saved" class="saved"></span></div></div><div class="card"><h2>Runtime</h2><p class="hint">The browser server is running locally. Provider turns, tools, memory, and the trust boundary are handled by the TailsCode process.</p><button id="back" class="button" type="button">Back to chat</button></div></div></section></main></div>
 <script>
-const log=document.querySelector('#log'), input=document.querySelector('input');
-const ws=new WebSocket(`ws://${location.host}/ws`); let current=null;
-function line(cls,text){const e=document.createElement('div');e.className=cls;e.textContent=text;log.append(e);return e}
-ws.onmessage=e=>{let x=e.data;if(x.startsWith('\0STATUS ')){line('status',x.slice(8));return}if(x==='\0DONE'){current=null;return}if(x.startsWith('\0ERROR ')){line('status',x.slice(7));current=null;return}if(!current)current=line('agent','Agent: ');current.textContent+=x};
-ws.onopen=()=>ws.send('\0BOOTSTRAP');
-document.querySelector('form').onsubmit=e=>{e.preventDefault();let x=input.value.trim();if(!x||ws.readyState!==1)return;line('you','You: '+x);ws.send(x);input.value=''};
+const $=id=>document.getElementById(id),log=$('log'),input=$('message');let current=null,reasoning=null,busy=false,statusLine=null;
+function line(kind,text){const e=document.createElement('div');e.className='msg '+kind;const who=document.createElement('div');who.className='who';who.textContent=kind==='you'?'You':'TailsCode';e.append(who);const body=document.createElement('div');body.textContent=text;e.append(body);log.append(e);log.scrollTop=log.scrollHeight;return body}
+function status(text){if(!statusLine){statusLine=document.createElement('div');log.append(statusLine)}statusLine.className='status active';statusLine.textContent=text;log.scrollTop=log.scrollHeight}
+const ws=new WebSocket(`ws://${location.host}/ws`);ws.onopen=()=>{$('connection').textContent='connected';ws.send('\0BOOTSTRAP')};ws.onclose=()=>{$('connection').textContent='offline'};
+ws.onmessage=e=>{let x=e.data;if(x.startsWith('\0STATUS ')){status(x.slice(8));return}if(x.startsWith('\0REASONING ')){if(!reasoning){reasoning=line('status','Reasoning: ')}reasoning.textContent+=x.slice(11);return}if(x==='\0DONE'){if(statusLine){statusLine.className='status';statusLine.textContent='';}current=null;reasoning=null;busy=false;input.disabled=false;return}if(x.startsWith('\0ERROR ')){status(x.slice(7));statusLine.className='status';current=null;reasoning=null;busy=false;input.disabled=false;return}if(!current)current=line('agent','');current.textContent+=x;log.scrollTop=log.scrollHeight};
+$('chatForm').onsubmit=e=>{e.preventDefault();let x=input.value.trim();if(!x||ws.readyState!==1||busy)return;line('you',x);ws.send(x);input.value='';busy=true;input.disabled=true};
+function show(which){$('chatView').classList.toggle('active',which==='chat');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?'Chat':'Settings';if(which==='chat')input.focus()}
+$('chatTab').onclick=()=>show('chat');$('settingsTab').onclick=()=>show('settings');$('back').onclick=()=>show('chat');
+fetch('/api/config').then(r=>r.json()).then(c=>{$('agentName').value=c.agent_name;$('provider').value=c.model.provider;$('baseUrl').value=c.model.base_url;$('model').value=c.model.model;$('security').value=c.security});
+$('save').onclick=()=>{fetch('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({agent_name:$('agentName').value,provider:$('provider').value,base_url:$('baseUrl').value,model:$('model').value,security:$('security').value})}).then(r=>{if(!r.ok)throw Error('save failed');return r.json()}).then(()=>{$('saved').textContent='Saved';setTimeout(()=>$('saved').textContent='',1800)}).catch(e=>$('saved').textContent=e.message)};
 </script>"##;
 
 fn request_model_stream<F>(
@@ -409,6 +513,81 @@ fn spawn_provider_stream(config: Config, system: String, message: String) -> Rec
     receiver
 }
 
+fn run_web_agent(
+    config: &Config,
+    task: &str,
+    sender: &tokio::sync::mpsc::UnboundedSender<String>,
+) -> Result<String> {
+    let system = workspace_context(&config.workspace)?;
+    if matches!(config.model.provider, ProviderKind::CodexAppServer) {
+        return codex_turn_stream_with_status(
+            config,
+            &system,
+            task,
+            |delta| {
+                sender
+                    .send(delta.to_owned())
+                    .map_err(|_| anyhow::anyhow!("browser disconnected"))
+            },
+            |status| {
+                sender
+                    .send(status.to_owned())
+                    .map_err(|_| anyhow::anyhow!("browser disconnected"))
+            },
+        );
+    }
+
+    let mut messages = vec![
+        serde_json::json!({ "role": "system", "content": system }),
+        serde_json::json!({ "role": "user", "content": task }),
+    ];
+    let mut processes = process::ProcessManager::new();
+    let mut final_text = String::new();
+
+    for step in 1..=8 {
+        maybe_compact_messages(config, &mut messages)?;
+        sender
+            .send(format!("\0STATUS thinking (step {step})"))
+            .map_err(|_| anyhow::anyhow!("browser disconnected"))?;
+        let response = request_agent_completion(config, &messages)?;
+        let message = response["choices"][0]["message"].clone();
+        let content = message["content"].as_str().unwrap_or("");
+        if !content.is_empty() {
+            final_text.push_str(content);
+            sender
+                .send(content.to_owned())
+                .map_err(|_| anyhow::anyhow!("browser disconnected"))?;
+        }
+        let calls = message["tool_calls"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if calls.is_empty() {
+            return Ok(final_text);
+        }
+        messages.push(message.clone());
+        for call in calls {
+            let id = call["id"].as_str().unwrap_or("unknown-call");
+            let name = call["function"]["name"].as_str().unwrap_or("");
+            let arguments = call["function"]["arguments"].as_str().unwrap_or("{}");
+            let args: serde_json::Value = serde_json::from_str(arguments)
+                .with_context(|| format!("invalid arguments for tool {name}"))?;
+            sender
+                .send(format!("\0STATUS running {name}"))
+                .map_err(|_| anyhow::anyhow!("browser disconnected"))?;
+            let result = execute_agent_tool(name, &args, config, &mut processes)?;
+            let rendered = result.render_for_model();
+            append_memory(&config.workspace, "tool output", &rendered)?;
+            messages.push(serde_json::json!({
+                "role": "tool",
+                "tool_call_id": id,
+                "content": rendered,
+            }));
+        }
+    }
+    anyhow::bail!("agent reached the maximum of 8 tool steps")
+}
+
 fn codex_turn(config: &Config, system: &str, message: &str) -> Result<String> {
     let mut response = String::new();
     codex_turn_stream(config, system, message, |delta| {
@@ -418,14 +597,23 @@ fn codex_turn(config: &Config, system: &str, message: &str) -> Result<String> {
     Ok(response)
 }
 
-fn codex_turn_stream<F>(
+fn codex_turn_stream<F>(config: &Config, system: &str, message: &str, on_delta: F) -> Result<String>
+where
+    F: FnMut(&str) -> Result<()>,
+{
+    codex_turn_stream_with_status(config, system, message, on_delta, |_| Ok(()))
+}
+
+fn codex_turn_stream_with_status<F, S>(
     config: &Config,
     system: &str,
     message: &str,
     mut on_delta: F,
+    mut on_status: S,
 ) -> Result<String>
 where
     F: FnMut(&str) -> Result<()>,
+    S: FnMut(&str) -> Result<()>,
 {
     use std::io::BufReader;
     let mut child = std::process::Command::new("codex")
@@ -492,7 +680,28 @@ where
             break;
         }
         let value: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
-        if value["method"] == "item/agentMessage/delta" {
+        let method = value["method"].as_str().unwrap_or("");
+        if method == "item/reasoning/summaryTextDelta" || method == "item/reasoning/textDelta" {
+            if let Some(delta) = value["params"]["delta"].as_str() {
+                on_status(&format!("\0REASONING {delta}"))?;
+            }
+        }
+        if method == "item/started" {
+            let item = &value["params"]["item"];
+            let kind = item["type"].as_str().unwrap_or("item");
+            let detail = item["command"]
+                .as_str()
+                .or_else(|| item["tool"].as_str())
+                .or_else(|| item["query"].as_str())
+                .unwrap_or(kind);
+            if matches!(
+                kind,
+                "commandExecution" | "mcpToolCall" | "webSearch" | "dynamicToolCall"
+            ) {
+                on_status(&format!("\0STATUS tool {detail}"))?;
+            }
+        }
+        if method == "item/agentMessage/delta" {
             if let Some(delta) = value["params"]["delta"].as_str() {
                 response.push_str(delta);
                 on_delta(delta)?;
@@ -1309,10 +1518,25 @@ fn setup(args: SetupArgs) -> Result<()> {
     println!("Workspace: {}", workspace.display());
     println!("Security:  {:?}", config.security);
     if interactive {
-        if prompt_yes_no("Start the local TailsCode web UI now?", true) {
+        let mut service_started = false;
+        if prompt_yes_no(
+            "Install TailsCode globally to /usr/local/bin/tailscode?",
+            false,
+        ) {
+            install_global_binary()?;
+            if prompt_yes_no(
+                "Install and start the TailsCode web service for this user?",
+                true,
+            ) {
+                install_user_service(&workspace)?;
+                service_started = true;
+                println!("TailsCode web service started at http://127.0.0.1:8787");
+            }
+        }
+        if !service_started && prompt_yes_no("Start the local TailsCode web UI now?", true) {
             println!("Starting your agent web UI at http://127.0.0.1:8787 ...\n");
             web("127.0.0.1:8787")?;
-        } else {
+        } else if !service_started {
             println!("Run `tailscode chat` when you want to start the web UI.");
         }
     } else {
@@ -1320,6 +1544,118 @@ fn setup(args: SetupArgs) -> Result<()> {
             "Run `tailscode chat` to open the agent web UI, or `tailscode chat --tui` for terminal mode."
         );
     }
+    Ok(())
+}
+
+fn install_global_binary() -> Result<()> {
+    let executable = std::env::current_exe().context("locating the TailsCode executable")?;
+    let installer = if std::process::Command::new("sudo")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
+        "sudo"
+    } else {
+        "pkexec"
+    };
+    let status = std::process::Command::new(installer)
+        .args(["install", "-Dm755"])
+        .arg(&executable)
+        .arg("/usr/local/bin/tailscode")
+        .status()
+        .with_context(|| format!("starting {installer} for global installation"))?;
+    if !status.success() {
+        anyhow::bail!("global installation was declined or failed");
+    }
+    println!("Installed /usr/local/bin/tailscode");
+    Ok(())
+}
+
+fn install_user_service(workspace: &Path) -> Result<()> {
+    let service_dir = dirs::config_dir()
+        .context("could not determine the user config directory")?
+        .join("systemd/user");
+    fs::create_dir_all(&service_dir)?;
+    let unit = format!(
+        "[Unit]\nDescription=TailsCode web UI\nAfter=network-online.target\n\n[Service]\nExecStart=/usr/local/bin/tailscode web --bind 127.0.0.1:8787\nWorkingDirectory={}\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n",
+        workspace.display()
+    );
+    fs::write(service_dir.join("tailscode-web.service"), unit)?;
+    let status = std::process::Command::new("systemctl")
+        .args(["--user", "daemon-reload"])
+        .status()
+        .context("reloading the user systemd manager")?;
+    if !status.success() {
+        anyhow::bail!("systemd user manager rejected daemon-reload");
+    }
+    let status = std::process::Command::new("systemctl")
+        .args(["--user", "enable", "--now", "tailscode-web.service"])
+        .status()
+        .context("starting the TailsCode user service")?;
+    if !status.success() {
+        anyhow::bail!("systemd could not enable or start tailscode-web.service");
+    }
+    Ok(())
+}
+
+fn uninstall() -> Result<()> {
+    if io::stdin().is_terminal()
+        && !prompt_yes_no(
+            "Remove TailsCode, its user service, and ~/.tailscode data?",
+            false,
+        )
+    {
+        println!("Uninstall cancelled.");
+        return Ok(());
+    }
+
+    let service = dirs::config_dir().map(|path| path.join("systemd/user/tailscode-web.service"));
+    if service.as_ref().is_some_and(|path| path.exists()) {
+        let _ = std::process::Command::new("systemctl")
+            .args(["--user", "disable", "--now", "tailscode-web.service"])
+            .status();
+        let _ = fs::remove_file(service.expect("service path was checked"));
+    }
+
+    if let Some(home) = dirs::home_dir() {
+        let local_binary = home.join(".local/bin/tailscode");
+        if local_binary.exists() {
+            fs::remove_file(local_binary)?;
+        }
+    }
+    let state = state_dir()?;
+    if state.exists() {
+        let status = std::process::Command::new("gio")
+            .args(["trash"])
+            .arg(&state)
+            .status()
+            .context("moving ~/.tailscode to the operating system trash")?;
+        if !status.success() {
+            anyhow::bail!("could not move {} to trash", state.display());
+        }
+    }
+
+    let global = Path::new("/usr/local/bin/tailscode");
+    if global.exists() {
+        let installer = if std::process::Command::new("sudo")
+            .arg("--version")
+            .output()
+            .is_ok()
+        {
+            "sudo"
+        } else {
+            "pkexec"
+        };
+        let status = std::process::Command::new(installer)
+            .args(["rm", "-f"])
+            .arg(global)
+            .status()
+            .with_context(|| format!("removing the global binary with {installer}"))?;
+        if !status.success() {
+            anyhow::bail!("could not remove /usr/local/bin/tailscode");
+        }
+    }
+    println!("TailsCode uninstalled. The source checkout was left intact.");
     Ok(())
 }
 
