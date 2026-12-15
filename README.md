@@ -101,6 +101,8 @@ Use `tailscode plugins test NAME TOOL --arguments '{"key":"value"}'` to
 exercise a tool directly; the browser/API equivalent is
 `POST /api/plugins/test`.
 Installed plugin cards also include a browser “Test tool” action.
+Recent invocations are recorded without arguments or output contents; inspect
+them with `tailscode plugins logs` or `GET /api/plugins/logs`.
 
 ## Workspace and memory
 

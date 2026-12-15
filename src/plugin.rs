@@ -12,6 +12,7 @@ use std::{
 
 const MAX_PLUGIN_OUTPUT: usize = 1_000_000;
 const PLUGIN_TIMEOUT: Duration = Duration::from_secs(120);
+const MAX_AUDIT_ENTRIES: usize = 500;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Manifest {
@@ -212,6 +213,7 @@ pub fn codex_dynamic_tools(state: &Path) -> Vec<Value> {
 }
 
 pub fn call(state: &Path, qualified: &str, arguments: &Value) -> Result<String> {
+    let started = Instant::now();
     let prefix = qualified
         .strip_prefix("plugin__")
         .context("invalid plugin tool name")?;
@@ -299,7 +301,65 @@ pub fn call(state: &Path, qualified: &str, arguments: &Value) -> Result<String> 
         text = text.chars().take(MAX_PLUGIN_OUTPUT).collect();
         text.push_str("\n[plugin output truncated]");
     }
+    let _ = append_audit(
+        state,
+        &installed.manifest.name,
+        tool_name,
+        status.success(),
+        timed_out,
+        started.elapsed().as_millis(),
+        text.len(),
+    );
     Ok(text)
+}
+
+pub fn audit_log(state: &Path) -> Result<Vec<Value>> {
+    let path = directory(state).join("audit.jsonl");
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let mut entries = fs::read_to_string(path)?
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect::<Vec<_>>();
+    if entries.len() > MAX_AUDIT_ENTRIES {
+        entries = entries.split_off(entries.len() - MAX_AUDIT_ENTRIES);
+    }
+    entries.reverse();
+    Ok(entries)
+}
+
+fn append_audit(
+    state: &Path,
+    plugin: &str,
+    tool: &str,
+    success: bool,
+    timed_out: bool,
+    duration_ms: u128,
+    output_bytes: usize,
+) -> Result<()> {
+    let root = directory(state);
+    fs::create_dir_all(&root)?;
+    let path = root.join("audit.jsonl");
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let entry = json!({
+        "timestamp": timestamp,
+        "plugin": plugin,
+        "tool": tool,
+        "success": success,
+        "timed_out": timed_out,
+        "duration_ms": duration_ms,
+        "output_bytes": output_bytes,
+    });
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    writeln!(file, "{entry}")?;
+    Ok(())
 }
 
 fn validate_manifest(manifest: &Manifest) -> Result<()> {
@@ -390,6 +450,11 @@ description = "Echo input"
         assert_eq!(qualified_name("echo", "echo"), "plugin__echo__echo");
         let result = call(temp.path(), "plugin__echo__echo", &json!({"value":"ok"})).unwrap();
         assert!(result.contains("plugin-result"));
+        let audit = audit_log(temp.path()).unwrap();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(audit[0]["plugin"], "echo");
+        assert_eq!(audit[0]["tool"], "echo");
+        assert!(audit[0]["output_bytes"].as_u64().unwrap() > 0);
         set_enabled("echo", false, temp.path()).unwrap();
         assert!(tools(temp.path()).is_empty());
         set_enabled("echo", true, temp.path()).unwrap();

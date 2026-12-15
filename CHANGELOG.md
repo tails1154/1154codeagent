@@ -20,6 +20,8 @@
 - Added direct plugin tool testing through the CLI and `/api/plugins/test`,
   with explicit JSON arguments and untrusted-result labeling.
 - Added a browser “Test tool” action to installed plugin cards.
+- Added bounded plugin execution audit logs (`tailscode plugins logs` and
+  `GET /api/plugins/logs`) that omit arguments and output contents.
 - Browser chat with WebSocket streaming, Markdown rendering, reasoning and
   tool activity, loaders, multiline input, file uploads, and agent-name labels.
 - Interrupted WebSocket turns are checkpointed into the current session instead

@@ -136,6 +136,8 @@ enum PluginsCommand {
         #[arg(long, default_value = "{}")]
         arguments: String,
     },
+    /// Show recent plugin execution audit entries.
+    Logs,
     /// Remove an installed plugin.
     Remove { name: String },
     /// Enable an installed plugin.
@@ -348,6 +350,7 @@ fn web(bind: &str) -> Result<()> {
                 axum::routing::post(update_plugin_bundle_api),
             )
             .route("/api/plugins/test", axum::routing::post(test_plugin_api))
+            .route("/api/plugins/logs", get(plugin_logs_api))
             .route(
                 "/api/plugins/:name",
                 axum::routing::patch(update_plugin_api).delete(remove_plugin_api),
@@ -466,6 +469,7 @@ async fn get_capabilities(
             "local_plugin_manifests",
             "plugin_tool_protocol",
             "plugin_testing",
+            "plugin_execution_audit",
             "browser_reconnect", "keyboard_navigation",
             "skills_ui",
             "workspace_file_browser",
@@ -766,6 +770,11 @@ async fn test_plugin_api(
         "untrusted": true,
         "output": output
     })))
+}
+
+async fn plugin_logs_api() -> Result<Json<Vec<serde_json::Value>>, (StatusCode, String)> {
+    let state = state_dir().map_err(internal_error)?;
+    Ok(Json(plugin::audit_log(&state).map_err(internal_error)?))
 }
 
 async fn remove_plugin_api(
@@ -4403,6 +4412,11 @@ fn plugins(command: PluginsCommand) -> Result<()> {
             let qualified = plugin::qualified_name(&name, &tool);
             let output = plugin::call(&state, &qualified, &arguments)?;
             println!("untrusted plugin output:\n{output}");
+        }
+        PluginsCommand::Logs => {
+            for entry in plugin::audit_log(&state)? {
+                println!("{}", serde_json::to_string(&entry)?);
+            }
         }
         PluginsCommand::Remove { name } => {
             plugin::remove(&name, &state)?;
