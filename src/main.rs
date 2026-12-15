@@ -134,6 +134,14 @@ enum SkillsCommand {
 enum PluginsCommand {
     /// List installed plugins and their declared tools.
     List,
+    /// Create a non-overwriting plugin scaffold.
+    Init {
+        name: String,
+        #[arg(long, default_value = ".")]
+        output: PathBuf,
+        #[arg(long, default_value = "Local TailsCode plugin")]
+        description: String,
+    },
     /// Install a local plugin directory containing plugin.toml.
     Install { source: PathBuf },
     /// Atomically replace an installed plugin from a local directory.
@@ -4625,6 +4633,18 @@ fn plugins(command: PluginsCommand) -> Result<()> {
                     );
                 }
             }
+        }
+        PluginsCommand::Init {
+            name,
+            output,
+            description,
+        } => {
+            let bundle = plugin::init(&output, &name, &description)?;
+            println!("Created plugin scaffold: {}", bundle.display());
+            println!(
+                "Install it with: tailscode plugins install {}",
+                bundle.display()
+            );
         }
         PluginsCommand::Install { source } => {
             let name = plugin::install(&source, &state)?;

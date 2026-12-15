@@ -72,6 +72,8 @@
 - Browser Skills view with manifest previews and non-overwriting local installs.
 - Skills now support staged update and trash-backed removal through the CLI and
   browser view.
+- Added `tailscode plugins init` to generate a valid, non-overwriting plugin
+  scaffold with a manifest and executable JSON-line example.
 - Read-only workspace Files view with bounded previews and workspace path
   enforcement.
 - Dedicated browser file write and trash actions, still guarded by the

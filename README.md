@@ -88,7 +88,9 @@ description = "Say hello"
 input_schema = { type = "object", properties = { name = { type = "string" } } }
 ```
 
-Install and manage plugins with `tailscode plugins install ./example`,
+Create a starter plugin with `tailscode plugins init my-plugin`, then install
+the generated bundle with `tailscode plugins install ./my-plugin`. Install and
+manage plugins with `tailscode plugins install ./example`,
 `tailscode plugins list`, `tailscode plugins update ./example`, or `tailscode
 plugins remove example`; the browser
 Plugins view provides the same operations, plus update and enable/disable
@@ -172,6 +174,7 @@ tailscode skills list
 tailscode skills install PATH_TO_SKILL
 tailscode skills update PATH_TO_SKILL
 tailscode skills remove SKILL_NAME
+tailscode plugins init NAME [--output DIRECTORY]
 tailscode memory "note to remember"
 tailscode shell "command"
 tailscode trash PATH...
