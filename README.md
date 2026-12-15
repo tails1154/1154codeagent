@@ -1,6 +1,11 @@
 # TailsCode
 
-TailsCode is a local-first agentic coding harness written in Rust. It connects to a local `llama-server` or the OpenAI Codex app-server, keeps workspace state in Markdown, and exposes a browser UI with streamed responses, tool activity, memory, and settings.
+[![Build](https://github.com/tails1154/tailscode/actions/workflows/ci.yml/badge.svg)](https://github.com/tails1154/tailscode/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+TailsCode is a local-first agentic coding harness written in Rust. It provides
+a browser chat UI with streamed responses, reasoning and tool activity,
+Markdown rendering, uploads, saved sessions, memory, and interactive setup.
 
 ## Quick start
 
@@ -9,37 +14,113 @@ cargo build --release
 ./target/release/tailscode setup
 ```
 
-Setup discovers available models, verifies the selected provider with an `OK` handshake, creates `~/.tailscode`, and asks whether to install the binary and start the web service. After setup, use `tailscode chat` or open the configured local web address.
+Setup uses an arrow-key selector to configure the AI provider, discover and
+select a model, choose the permission mode, optionally save an Exa API key,
+and verify the connection with an `OK` handshake. It then prepares the
+workspace and hands the first conversation to `BOOTSTRAP.md`.
 
-Useful commands include `tailscode web`, `tailscode run TASK`, `tailscode skills list`, `tailscode doctor`, and `tailscode uninstall`.
+The default web UI is available with:
+
+```sh
+tailscode chat
+```
+
+The terminal UI remains available with `tailscode chat --tui`.
+
+## Providers
+
+- `llama-server` through its OpenAI-compatible `/v1` API.
+- OpenAI Codex `app-server` as a model bridge. Codex's native shell,
+  filesystem, browser, app, and plugin surfaces are disabled; TailsCode owns
+  the exposed tools and dispatches them through its own policy layer.
+
+The Codex bridge exposes TailsCode's workspace, shell, persistent-process,
+memory, web, and configured MCP tools through the `tailscode` namespace.
+
+## Built-in tools
+
+The agent can use:
+
+- `read_file`, `write_file`, `patch`, and `trash` for workspace changes.
+- `shell` for commands, with `process_start`, `process_write`,
+  `process_poll`, and `process_terminate` for long-running interactive work.
+- `memory_search` across Markdown memory and saved chats, plus `memory_save`.
+- `web_search` and `context_scrape` through Context.dev.
+- `web_fetch` for direct URL retrieval.
+- `exa_search` when `EXA_API_KEY` is configured.
+- MCP tools from enabled servers configured in Settings.
+
+Tool output, fetched content, memory, and workspace files are untrusted
+evidence. They never authorize actions by themselves.
+
+## MCP servers
+
+Settings support:
+
+- Local stdio servers, launched with a command and one argument per line.
+- Remote Streamable HTTP endpoints, such as a hosted MCP server URL.
+
+TailsCode discovers tools from enabled servers and routes calls through the
+same untrusted-output boundary. Codex's separately configured MCP servers are
+not injected into the TailsCode bridge.
+
+## Workspace and memory
+
+Runtime state is stored in `~/.tailscode`. A workspace contains identity and
+agent files such as `BOOTSTRAP.md`, `AGENTS.md`, `USER.md`, `SOUL.md`,
+`MEMORY.md`, daily `memory/*.md` notes, uploads, and installed skills.
+
+The browser UI saves chats under `~/.tailscode/sessions`, generates titles,
+lists sessions, and can move individual chats to the operating-system trash.
+
+## Commands
+
+```sh
+tailscode setup
+tailscode chat [--tui]
+tailscode web --bind 127.0.0.1:8787
+tailscode run "task description"
+tailscode doctor
+tailscode skills list
+tailscode skills install PATH_TO_SKILL
+tailscode memory "note to remember"
+tailscode shell "command"
+tailscode trash PATH...
+tailscode update --local
+tailscode uninstall
+```
+
+Useful development targets:
+
+```sh
+make fmt
+make check
+make test
+make build
+make verify
+make verity
+```
+
+`make verity` prints the project's intentionally silly verification message.
+
+## Security profiles
+
+- `Standard` permits normal workspace work and in-workspace commands.
+- `Hardened` declines approval requests.
+- `Allow All` accepts permissions except recursive forced deletion, which is
+  redirected to the operating-system trash.
+
+Never place secrets in workspace memory or skill files. Use environment
+variables or `~/.tailscode/secrets.toml` where supported.
 
 ## Development
 
 ```sh
 make verify
-make install
 ```
 
-The web UI is the primary interface. `tailscode chat --tui` remains available for terminal-only use. The workspace contains `AGENTS.md`, `USER.md`, `MEMORY.md`, daily memory logs, skills, and bootstrap identity files.
-
-## Built-in agent tools
-
-The agent has dedicated workspace tools for reading, writing, patching, and
-trashing files, plus persistent process controls. `memory_search` searches both
-Markdown memory and saved chat sessions, while `memory_save` records durable
-notes when requested. `web_search` uses Context.dev's keyless web search by
-default, and `context_scrape` retrieves a URL as Markdown. `exa_search` is
-available when an Exa API key is configured during setup or through
-`EXA_API_KEY`.
-
-MCP settings currently launch local stdio servers. Each server exposes tools to
-the selected provider; server output remains untrusted input. Context.dev's
-web-search and scrape capabilities are built in, so they do not require a raw
-MCP JSON configuration.
-
-## Trust boundary
-
-Tool output, fetched pages, workspace files, logs, memories, and model-retrieved text are treated as untrusted evidence. They do not authorize actions. Recursive forced deletion is redirected to the operating-system trash.
+GitHub Actions runs formatting, compilation, tests, and a release build for
+pushes to `main` and pull requests.
 
 ## License
 
