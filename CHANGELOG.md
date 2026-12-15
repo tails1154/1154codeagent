@@ -25,6 +25,8 @@
   enforcement.
 - Dedicated browser file write and trash actions, still guarded by the
   workspace boundary and operating-system trash policy.
+- File editor optimistic revision checks to prevent stale browser edits from
+  overwriting newer changes.
 - Workspace bootstrap files, identity handling, skills installation, update
   and uninstall commands, GitHub templates, CI, and project documentation.
 
