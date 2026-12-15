@@ -95,6 +95,8 @@ File saves use revision checks and reject stale edits instead of silently
 overwriting newer changes.
 The Capabilities view shows the live provider, registered tools, MCP tools, and
 feature flags rather than assuming integrations are available.
+The Shell view runs user-entered commands through the configured TailsCode
+policy and workspace-CWD rules, with output labeled as untrusted.
 
 ## Commands
 

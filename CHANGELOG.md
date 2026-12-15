@@ -29,6 +29,8 @@
   overwriting newer changes.
 - Live Capabilities view showing the actual registered tool and feature surface.
 - `tailscode doctor --json` for redacted machine-readable diagnostics.
+- Browser Shell view using the same policy and workspace-CWD enforcement as the
+  agent shell tool.
 - Workspace bootstrap files, identity handling, skills installation, update
   and uninstall commands, GitHub templates, CI, and project documentation.
 
