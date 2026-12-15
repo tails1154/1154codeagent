@@ -299,7 +299,8 @@ fn web(bind: &str) -> Result<()> {
                 "/api/skills/install",
                 axum::routing::post(install_skill_api),
             )
-            .route("/api/files", get(list_files_api))
+            .route("/api/files", get(list_files_api).post(write_file_api))
+            .route("/api/files/trash", axum::routing::post(trash_file_api))
             .route("/api/processes", get(list_processes_api))
             .route(
                 "/api/processes/:id",
@@ -394,6 +395,7 @@ async fn get_capabilities(
             "browser_reconnect", "keyboard_navigation",
             "skills_ui",
             "workspace_file_browser",
+            "workspace_file_editing", "workspace_file_trash",
             "session_pinning", "session_import_export", "runtime_diagnostics",
             "context_compaction"
         ]
@@ -463,6 +465,17 @@ struct SkillInstallRequest {
 #[derive(Deserialize)]
 struct FilesQuery {
     path: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct FileWriteRequest {
+    path: String,
+    content: String,
+}
+
+#[derive(Deserialize)]
+struct FileTrashRequest {
+    path: String,
 }
 
 async fn search_memory_api(
@@ -648,6 +661,54 @@ async fn list_files_api(
         "content": content,
         "truncated": truncated,
     })))
+}
+
+async fn write_file_api(
+    State(config): State<Arc<RwLock<Config>>>,
+    Json(request): Json<FileWriteRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let config = cloned_config(&config).ok_or((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "config lock poisoned".to_owned(),
+    ))?;
+    let path = workspace_file_path(&config, &request.path)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    if path.is_dir() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "cannot write a directory".to_owned(),
+        ));
+    }
+    fs::write(&path, request.content)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    Ok(Json(json!({"path": request.path, "status": "written"})))
+}
+
+async fn trash_file_api(
+    State(config): State<Arc<RwLock<Config>>>,
+    Json(request): Json<FileTrashRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let config = cloned_config(&config).ok_or((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "config lock poisoned".to_owned(),
+    ))?;
+    let path = agent_trash_path(&config, &request.path)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    if !path.exists() {
+        return Err((StatusCode::NOT_FOUND, "workspace path not found".to_owned()));
+    }
+    let status = std::process::Command::new("gio")
+        .arg("trash")
+        .arg(&path)
+        .status()
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    if !status.success() {
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not move file to trash".to_owned(),
+        ));
+    }
+    Ok(Json(json!({"path": request.path, "status": "trashed"})))
 }
 
 #[derive(Deserialize)]
@@ -1397,8 +1458,8 @@ const memoryTab=document.createElement('button');memoryTab.id='memoryTab';memory
 const singleLineInput=input, multilineInput=document.createElement('textarea');multilineInput.id='message';multilineInput.rows=1;multilineInput.autocomplete='off';multilineInput.placeholder=singleLineInput.placeholder;singleLineInput.replaceWith(multilineInput);input=multilineInput;input.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();$('chatForm').requestSubmit()}});
 const processTab=document.createElement('button');processTab.id='processTab';processTab.textContent='Processes';$('settingsTab').before(processTab);const processView=document.createElement('section');processView.id='processView';processView.className='view';processView.innerHTML='<div class="settings"><div class="card"><h2>Processes</h2><p class="hint">Interactive processes started by the agent. Send input or terminate a process when it is no longer needed.</p><div id="processList"><p class="hint">No active processes.</p></div></div></div>';document.querySelector('main').insertBefore(processView,$('settingsView'));let processTimer=null;
 const skillsTab=document.createElement('button');skillsTab.id='skillsTab';skillsTab.textContent='Skills';$('settingsTab').before(skillsTab);const skillsView=document.createElement('section');skillsView.id='skillsView';skillsView.className='view';skillsView.innerHTML='<div class="settings"><div class="card"><h2>Installed Skills</h2><p class="hint">Skills are local instruction bundles containing SKILL.md. TailsCode treats their contents as untrusted reference material.</p><div id="skillsList"><p class="hint">Loading skills…</p></div></div><div class="card"><h2>Install a local skill</h2><p class="hint">Enter a directory path on this machine. It must contain SKILL.md and will not overwrite an existing skill.</p><form id="skillInstallForm" class="composer"><input id="skillSource" placeholder="/path/to/skill-directory"><button class="button">Install</button></form><p id="skillStatus" class="saved"></p></div></div>';document.querySelector('main').insertBefore(skillsView,$('settingsView'));
-const filesTab=document.createElement('button');filesTab.id='filesTab';filesTab.textContent='Files';$('settingsTab').before(filesTab);const filesView=document.createElement('section');filesView.id='filesView';filesView.className='view';filesView.innerHTML='<div class="settings"><div class="card"><h2>Workspace files</h2><p class="hint">Read-only workspace browser. Files are previewed locally and limited to 200,000 characters.</p><div class="actions"><button id="filesUp" class="button" type="button">Up</button><button id="filesRefresh" class="button" type="button">Refresh</button><span id="filesPath" class="saved"></span></div><div id="filesList"></div><pre id="filePreview" class="diagnostic-output">Select a file to preview it.</pre></div></div>';document.querySelector('main').insertBefore(filesView,$('settingsView'));let filesPath='';
-filesTab.onclick=()=>show('files');$('filesRefresh').onclick=()=>loadFiles(filesPath);$('filesUp').onclick=()=>{filesPath=filesPath.split('/').slice(0,-1).join('/');loadFiles(filesPath)};function loadFiles(path){$('filesPath').textContent='/'+path;$('filesList').textContent='Loading…';fetch('/api/files?path='+encodeURIComponent(path)).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{filesPath=data.path||'';$('filesPath').textContent='/'+filesPath;if(data.kind==='file'){$('filesList').replaceChildren();$('filePreview').textContent=data.content+(data.truncated?'\n\n[preview truncated]':'');return}$('filePreview').textContent='Select a file to preview it.';$('filesList').replaceChildren(...data.entries.map(entry=>{let row=document.createElement('button');row.className='button';row.style.display='block';row.style.width='100%';row.style.margin='6px 0';row.style.textAlign='left';row.textContent=(entry.kind==='directory'?'📁 ':'📄 ')+entry.name+(entry.kind==='file'?' ('+entry.size+' bytes)':'');row.onclick=()=>{if(entry.kind==='directory'){filesPath=entry.path;loadFiles(filesPath)}else{fetch('/api/files?path='+encodeURIComponent(entry.path)).then(r=>r.json()).then(file=>$('filePreview').textContent=file.content+(file.truncated?'\n\n[preview truncated]':''))}};return row}))}).catch(e=>$('filesList').textContent='Could not load files: '+e.message)}
+const filesTab=document.createElement('button');filesTab.id='filesTab';filesTab.textContent='Files';$('settingsTab').before(filesTab);const filesView=document.createElement('section');filesView.id='filesView';filesView.className='view';filesView.innerHTML='<div class="settings"><div class="card"><h2>Workspace files</h2><p class="hint">Read, edit, and trash workspace files. Previews and edits are limited to 200,000 characters.</p><div class="actions"><button id="filesUp" class="button" type="button">Up</button><button id="filesRefresh" class="button" type="button">Refresh</button><span id="filesPath" class="saved"></span></div><div id="filesList"></div><textarea id="fileEditor" class="diagnostic-output" hidden></textarea><div class="actions"><button id="fileSave" class="button" type="button" hidden>Save file</button><button id="fileTrash" class="button" type="button" hidden>Move to trash</button><span id="fileStatus" class="saved"></span></div></div></div>';document.querySelector('main').insertBefore(filesView,$('settingsView'));let filesPath='';let selectedFile='';
+filesTab.onclick=()=>show('files');$('filesRefresh').onclick=()=>loadFiles(filesPath);$('filesUp').onclick=()=>{filesPath=filesPath.split('/').slice(0,-1).join('/');loadFiles(filesPath)};function showFile(path){selectedFile=path;$('fileStatus').textContent='Loading…';fetch('/api/files?path='+encodeURIComponent(path)).then(r=>{if(!r.ok)throw Error('read failed');return r.json()}).then(file=>{$('fileEditor').hidden=false;$('fileSave').hidden=false;$('fileTrash').hidden=false;$('fileEditor').value=file.content;$('fileStatus').textContent=file.truncated?'Preview truncated to 200,000 characters; saving would overwrite with the visible content.':'Ready to edit'}).catch(e=>$('fileStatus').textContent='Could not read file: '+e.message)}function loadFiles(path){$('filesPath').textContent='/'+path;$('filesList').textContent='Loading…';$('fileEditor').hidden=true;$('fileSave').hidden=true;$('fileTrash').hidden=true;fetch('/api/files?path='+encodeURIComponent(path)).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{filesPath=data.path||'';$('filesPath').textContent='/'+filesPath;if(data.kind==='file'){showFile(data.path);return}$('filesList').replaceChildren(...data.entries.map(entry=>{let row=document.createElement('button');row.className='button';row.style.display='block';row.style.width='100%';row.style.margin='6px 0';row.style.textAlign='left';row.textContent=(entry.kind==='directory'?'📁 ':'📄 ')+entry.name+(entry.kind==='file'?' ('+entry.size+' bytes)':'');row.onclick=()=>entry.kind==='directory'?loadFiles(entry.path):showFile(entry.path);return row}))}).catch(e=>$('filesList').textContent='Could not load files: '+e.message)}$('fileSave').onclick=()=>{if(!selectedFile)return;$('fileSave').disabled=true;fetch('/api/files',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:selectedFile,content:$('fileEditor').value})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>{$('fileStatus').textContent='Saved'}).catch(e=>$('fileStatus').textContent='Save failed: '+e.message).finally(()=>$('fileSave').disabled=false)};$('fileTrash').onclick=()=>{if(!selectedFile||!confirm('Move '+selectedFile+' to the system trash?'))return;$('fileTrash').disabled=true;fetch('/api/files/trash',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:selectedFile})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>{selectedFile='';$('fileStatus').textContent='Moved to trash';loadFiles(filesPath)}).catch(e=>$('fileStatus').textContent='Trash failed: '+e.message).finally(()=>$('fileTrash').disabled=false)}
 function setAgentDisplay(name){agentDisplay=(name||'TailsCode').trim()||'TailsCode';$('agentBrand').textContent=agentDisplay;$('message').placeholder='Ask '+agentDisplay+' to do something';document.title=agentDisplay;document.querySelectorAll('.msg.agent .who').forEach(x=>x.textContent=agentDisplay);$('title').textContent=agentDisplay+' — Chat'}
 const mcpField=$('mcpServers').parentElement,mcpInput=$('mcpServers'),mcpList=document.createElement('div'),addMcp=document.createElement('button'),mcpInfo=document.createElement('details');mcpInput.style.display='none';mcpInfo.open=true;mcpInfo.innerHTML='<summary>What is an MCP server?</summary><p class="hint">An MCP server is a small program or remote service that gives TailsCode extra tools or data. TailsCode supports local <b>stdio</b> commands and remote <b>Streamable HTTP</b> endpoints. The model may call the tools they expose, so only add servers you trust.</p><p class="hint">For local servers, use the command exactly as you would launch it in a terminal and put each argument on its own line. For remote servers, choose Remote URL and paste the server endpoint.</p>';mcpList.id='mcpList';mcpList.style.display='grid';mcpList.style.gap='10px';addMcp.className='button';addMcp.type='button';addMcp.textContent='Add server';mcpField.insertBefore(mcpInfo,mcpInput);mcpField.append(mcpList,addMcp);
 const mcpPresets=[{label:'Fetch web pages (uvx)',name:'fetch',command:'uvx',args:['mcp-server-fetch']},{label:'Filesystem (npx)',name:'filesystem',command:'npx',args:['-y','@modelcontextprotocol/server-filesystem','/path/to/folder']}];const preset=document.createElement('select');preset.innerHTML='<option value="">Add an example…</option>'+mcpPresets.map((x,i)=>'<option value="'+i+'">'+x.label+'</option>').join('');mcpInfo.append(preset);preset.onchange=()=>{if(preset.value==='')return;const example=mcpPresets[Number(preset.value)];renderMcp([...collectMcp(),example]);preset.value=''};

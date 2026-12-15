@@ -23,6 +23,8 @@
 - Browser Skills view with manifest previews and non-overwriting local installs.
 - Read-only workspace Files view with bounded previews and workspace path
   enforcement.
+- Dedicated browser file write and trash actions, still guarded by the
+  workspace boundary and operating-system trash policy.
 - Workspace bootstrap files, identity handling, skills installation, update
   and uninstall commands, GitHub templates, CI, and project documentation.
 
