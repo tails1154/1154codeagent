@@ -23,6 +23,8 @@
 - Added bounded plugin execution audit logs (`tailscode plugins logs` and
   `GET /api/plugins/logs`) that omit arguments and output contents.
 - Added a refreshable execution-audit panel to the browser Plugins view.
+- Installed plugin cards now include a browser “Update” action backed by the
+  local plugin replacement endpoint.
 - Health and diagnostics now expose installed, enabled, and disabled plugin
   counts for monitoring.
 - Plugin audit storage now rotates on write and retains only the latest 500
