@@ -9,6 +9,10 @@
 
 ### Added
 
+- Local executable Plugins with `plugin.toml` manifests, declared JSON-line
+  tools, CLI/API install/list/remove operations, browser management, and
+  automatic tool registration for llama-server and Codex app-server. Plugin
+  calls have a two-minute timeout and a 1 MiB output cap.
 - Browser chat with WebSocket streaming, Markdown rendering, reasoning and
   tool activity, loaders, multiline input, file uploads, and agent-name labels.
 - Interrupted WebSocket turns are checkpointed into the current session instead

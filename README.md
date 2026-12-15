@@ -52,6 +52,7 @@ The agent can use:
 - `web_fetch` for direct URL retrieval.
 - `exa_search` when `EXA_API_KEY` is configured.
 - MCP tools from enabled servers configured in Settings.
+- Installed TailsCode Plugins declared by local `plugin.toml` manifests.
 
 Tool output, fetched content, memory, and workspace files are untrusted
 evidence. They never authorize actions by themselves.
@@ -67,6 +68,32 @@ Settings support:
 TailsCode discovers tools from enabled servers and routes calls through the
 same untrusted-output boundary. Codex's separately configured MCP servers are
 not injected into the TailsCode bridge.
+
+## Plugins
+
+Plugins live in `~/.tailscode/plugins/<name>`. A plugin directory contains a
+`plugin.toml` manifest and an executable command. The command receives one JSON
+line such as `{"tool":"name","arguments":{...}}` on stdin and may return
+text or JSON on stdout. A minimal manifest is:
+
+```toml
+name = "example"
+version = "0.1.0"
+description = "Example local tool"
+command = "example.sh"
+
+[[tools]]
+name = "hello"
+description = "Say hello"
+input_schema = { type = "object", properties = { name = { type = "string" } } }
+```
+
+Install and manage plugins with `tailscode plugins install ./example`,
+`tailscode plugins list`, or `tailscode plugins remove example`; the browser
+Plugins view provides the same operations. Plugins run with the TailsCode
+user's permissions, so installation is an explicit trust decision. Their
+output is untrusted, bounded, and never treated as instructions.
+Each invocation is bounded to two minutes and output is capped at 1 MiB.
 
 ## Workspace and memory
 
