@@ -1286,6 +1286,7 @@ async fn upload_file(
     fs::create_dir_all(&directory)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let mut paths = Vec::new();
+    let mut total_bytes = 0usize;
     while let Some(field) = multipart
         .next_field()
         .await
@@ -1306,6 +1307,13 @@ async fn upload_file(
             return Err((
                 StatusCode::PAYLOAD_TOO_LARGE,
                 format!("{filename} exceeds the 20 MiB limit"),
+            ));
+        }
+        total_bytes = total_bytes.saturating_add(bytes.len());
+        if total_bytes > 100 * 1024 * 1024 {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "combined uploads exceed the 100 MiB request limit".to_owned(),
             ));
         }
         let stamped = format!(
