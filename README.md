@@ -32,10 +32,10 @@ default, and `context_scrape` retrieves a URL as Markdown. `exa_search` is
 available when an Exa API key is configured during setup or through
 `EXA_API_KEY`.
 
-MCP settings currently launch local stdio servers. Each server exposes tools to
-the selected provider; server output remains untrusted input. Context.dev's
-web-search and scrape capabilities are built in, so they do not require a raw
-MCP JSON configuration.
+MCP settings support local stdio servers and remote Streamable HTTP endpoints.
+Each enabled server exposes its discovered tools to the selected provider;
+server output remains untrusted input. Context.dev's web-search and scrape
+capabilities are built in, so they do not require a raw MCP JSON configuration.
 
 ## Trust boundary
 
