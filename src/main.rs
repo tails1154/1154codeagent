@@ -401,6 +401,17 @@ async fn get_health(
         StatusCode::INTERNAL_SERVER_ERROR,
         "config lock poisoned".to_owned(),
     ))?;
+    let plugin_counts = state_dir()
+        .ok()
+        .and_then(|state| plugin::load_all(&state).ok())
+        .map(|plugins| {
+            json!({
+                "installed": plugins.len(),
+                "enabled": plugins.iter().filter(|plugin| plugin.manifest.enabled).count(),
+                "disabled": plugins.iter().filter(|plugin| !plugin.manifest.enabled).count(),
+            })
+        })
+        .unwrap_or_else(|| json!({"installed": 0, "enabled": 0, "disabled": 0}));
     Ok(Json(json!({
         "status": "ok",
         "configured": config.configured,
@@ -408,6 +419,7 @@ async fn get_health(
         "provider": config.model.provider,
         "model": config.model.model,
         "version": env!("CARGO_PKG_VERSION"),
+        "plugins": plugin_counts,
     })))
 }
 
@@ -470,6 +482,7 @@ async fn get_capabilities(
             "plugin_tool_protocol",
             "plugin_testing",
             "plugin_execution_audit",
+            "plugin_health_counts",
             "browser_reconnect", "keyboard_navigation",
             "skills_ui",
             "workspace_file_browser",
@@ -512,6 +525,17 @@ async fn get_diagnostics(
         .lock()
         .map(|manager| manager.len())
         .unwrap_or(0);
+    let plugin_counts = state_dir()
+        .ok()
+        .and_then(|state| plugin::load_all(&state).ok())
+        .map(|plugins| {
+            json!({
+                "installed": plugins.len(),
+                "enabled": plugins.iter().filter(|plugin| plugin.manifest.enabled).count(),
+                "disabled": plugins.iter().filter(|plugin| !plugin.manifest.enabled).count(),
+            })
+        })
+        .unwrap_or_else(|| json!({"installed": 0, "enabled": 0, "disabled": 0}));
     Ok(Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "provider": format!("{:?}", config.model.provider),
@@ -526,6 +550,7 @@ async fn get_diagnostics(
         "active_processes": active_processes,
         "mcp_configured": config.mcp_servers.iter().filter(|server| server.enabled).count(),
         "exa_configured": std::env::var("EXA_API_KEY").is_ok() || load_exa_key().ok().flatten().is_some(),
+        "plugins": plugin_counts,
     })))
 }
 
