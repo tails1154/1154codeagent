@@ -101,7 +101,7 @@ request limit, preventing dead endpoints from holding an agent turn forever.
 The Skills view lists installed skill manifests and can install a local skill
 directory when it contains `SKILL.md`; existing skills are never overwritten.
 The Files view provides symlink-aware workspace navigation, bounded previews,
-in-browser editing, and trash actions through dedicated file APIs.
+in-browser editing, downloads, and trash actions through dedicated file APIs.
 File saves use revision checks and reject stale edits instead of silently
 overwriting newer changes.
 The Capabilities view shows the live provider, registered tools, MCP tools, and

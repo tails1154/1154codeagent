@@ -46,6 +46,7 @@
 - Added a Clear exited action for cleaning completed interactive processes in
   one step without affecting running children.
 - Process output panels now include a Copy output action.
+- The browser Files view can now download the currently open file.
 - Added shared HTTP connection and overall request timeouts for model, web, Exa,
   Context.dev, and MCP-related requests.
 - Workspace bootstrap files, identity handling, skills installation, update
