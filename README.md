@@ -103,6 +103,7 @@ exercise a tool directly; the browser/API equivalent is
 Installed plugin cards also include a browser “Test tool” action.
 Recent invocations are recorded without arguments or output contents; inspect
 them with `tailscode plugins logs` or `GET /api/plugins/logs`.
+The Plugins view includes the same audit panel with a refresh button.
 
 ## Workspace and memory
 
