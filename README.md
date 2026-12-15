@@ -89,7 +89,8 @@ input_schema = { type = "object", properties = { name = { type = "string" } } }
 ```
 
 Install and manage plugins with `tailscode plugins install ./example`,
-`tailscode plugins list`, or `tailscode plugins remove example`; the browser
+`tailscode plugins list`, `tailscode plugins update ./example`, or `tailscode
+plugins remove example`; the browser
 Plugins view provides the same operations, plus enable/disable controls. The
 CLI also supports `tailscode plugins enable example` and `tailscode plugins
 disable example`. Plugins run with the TailsCode

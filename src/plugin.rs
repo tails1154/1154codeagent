@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const MAX_PLUGIN_OUTPUT: usize = 1_000_000;
@@ -115,6 +116,42 @@ pub fn remove(name: &str, state: &Path) -> Result<()> {
     }
     fs::remove_dir_all(path)?;
     Ok(())
+}
+
+pub fn update(source: &Path, state: &Path) -> Result<String> {
+    let manifest_path = source.join("plugin.toml");
+    if !manifest_path.is_file() {
+        anyhow::bail!(
+            "plugin source must contain plugin.toml: {}",
+            source.display()
+        );
+    }
+    let manifest: Manifest = toml::from_str(&fs::read_to_string(&manifest_path)?)?;
+    validate_manifest(&manifest)?;
+    let root = directory(state);
+    fs::create_dir_all(&root)?;
+    let destination = root.join(&manifest.name);
+    if !destination.is_dir() {
+        anyhow::bail!(
+            "plugin is not installed: {}; use install first",
+            manifest.name
+        );
+    }
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temporary = root.join(format!(".{}.update-{suffix}", manifest.name));
+    let backup = root.join(format!(".{}.backup-{suffix}", manifest.name));
+    copy_directory(source, &temporary)?;
+    fs::rename(&destination, &backup)?;
+    if let Err(error) = fs::rename(&temporary, &destination) {
+        let _ = fs::rename(&backup, &destination);
+        let _ = fs::remove_dir_all(&temporary);
+        return Err(error.into());
+    }
+    fs::remove_dir_all(backup)?;
+    Ok(manifest.name)
 }
 
 pub fn set_enabled(name: &str, enabled: bool, state: &Path) -> Result<()> {
@@ -357,6 +394,21 @@ description = "Echo input"
         assert!(tools(temp.path()).is_empty());
         set_enabled("echo", true, temp.path()).unwrap();
         assert_eq!(tools(temp.path()).len(), 1);
+        fs::write(
+            source.join("plugin.toml"),
+            r#"name = "echo"
+version = "2.0.0"
+description = "Updated echo"
+command = "echo-plugin.sh"
+[[tools]]
+name = "echo"
+description = "Echo updated input"
+"#,
+        )
+        .unwrap();
+        update(&source, temp.path()).unwrap();
+        let installed = load_all(temp.path()).unwrap();
+        assert_eq!(installed[0].manifest.version, "2.0.0");
     }
 
     #[test]

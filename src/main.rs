@@ -127,6 +127,8 @@ enum PluginsCommand {
     List,
     /// Install a local plugin directory containing plugin.toml.
     Install { source: PathBuf },
+    /// Atomically replace an installed plugin from a local directory.
+    Update { source: PathBuf },
     /// Remove an installed plugin.
     Remove { name: String },
     /// Enable an installed plugin.
@@ -333,6 +335,10 @@ fn web(bind: &str) -> Result<()> {
             .route(
                 "/api/plugins/install",
                 axum::routing::post(install_plugin_api),
+            )
+            .route(
+                "/api/plugins/update",
+                axum::routing::post(update_plugin_bundle_api),
             )
             .route(
                 "/api/plugins/:name",
@@ -719,6 +725,15 @@ async fn install_plugin_api(
     let name = plugin::install(Path::new(request.source.trim()), &state)
         .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
     Ok(Json(json!({"name": name, "status": "installed"})))
+}
+
+async fn update_plugin_bundle_api(
+    Json(request): Json<PluginInstallRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let state = state_dir().map_err(internal_error)?;
+    let name = plugin::update(Path::new(request.source.trim()), &state)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    Ok(Json(json!({"name": name, "status": "updated"})))
 }
 
 async fn remove_plugin_api(
@@ -4340,6 +4355,10 @@ fn plugins(command: PluginsCommand) -> Result<()> {
         PluginsCommand::Install { source } => {
             let name = plugin::install(&source, &state)?;
             println!("Installed plugin: {name}");
+        }
+        PluginsCommand::Update { source } => {
+            let name = plugin::update(&source, &state)?;
+            println!("Updated plugin: {name}");
         }
         PluginsCommand::Remove { name } => {
             plugin::remove(&name, &state)?;
