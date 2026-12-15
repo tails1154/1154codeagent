@@ -4197,6 +4197,7 @@ fn update_binary(local: bool) -> Result<()> {
     fs::create_dir_all(&target_dir)?;
     if source.canonicalize().ok() == target.canonicalize().ok() {
         println!("Local TailsCode binary is already this executable.");
+        restart_user_service()?;
         return Ok(());
     }
     fs::copy(&source, &target)
@@ -4207,6 +4208,26 @@ fn update_binary(local: bool) -> Result<()> {
         fs::set_permissions(&target, fs::Permissions::from_mode(0o755))?;
     }
     println!("Updated {} from {}", target.display(), source.display());
+    restart_user_service()?;
+    Ok(())
+}
+
+fn restart_user_service() -> Result<()> {
+    let unit = dirs::config_dir()
+        .context("could not determine the user config directory")?
+        .join("systemd/user/tailscode-web.service");
+    if !unit.is_file() {
+        println!("TailsCode user service is not installed; nothing to restart.");
+        return Ok(());
+    }
+    let status = std::process::Command::new("systemctl")
+        .args(["--user", "restart", "tailscode-web.service"])
+        .status()
+        .context("restarting the TailsCode user service")?;
+    if !status.success() {
+        anyhow::bail!("systemd could not restart tailscode-web.service");
+    }
+    println!("Restarted tailscode-web.service");
     Ok(())
 }
 

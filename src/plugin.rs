@@ -6,6 +6,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -13,6 +14,8 @@ use std::{
 const MAX_PLUGIN_OUTPUT: usize = 1_000_000;
 const PLUGIN_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_AUDIT_ENTRIES: usize = 500;
+
+static AUDIT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Manifest {
@@ -338,6 +341,10 @@ fn append_audit(
     duration_ms: u128,
     output_bytes: usize,
 ) -> Result<()> {
+    let _guard = AUDIT_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .map_err(|_| anyhow::anyhow!("plugin audit lock poisoned"))?;
     let root = directory(state);
     fs::create_dir_all(&root)?;
     let path = root.join("audit.jsonl");
@@ -524,5 +531,36 @@ description = "Echo updated input"
             fs::read_to_string(path).unwrap().lines().count(),
             MAX_AUDIT_ENTRIES
         );
+    }
+
+    #[test]
+    fn concurrent_audit_writes_remain_valid_and_bounded() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().to_path_buf();
+        let threads = (0..8)
+            .map(|index| {
+                let state = state.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..80 {
+                        append_audit(
+                            &state,
+                            "plugin",
+                            &format!("tool-{index}"),
+                            true,
+                            false,
+                            1,
+                            2,
+                        )
+                        .unwrap();
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        let entries = audit_log(&state).unwrap();
+        assert_eq!(entries.len(), MAX_AUDIT_ENTRIES);
+        assert!(entries.iter().all(|entry| entry["tool"].is_string()));
     }
 }
