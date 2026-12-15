@@ -87,6 +87,9 @@ bounded retries. Keyboard shortcuts include `Ctrl/Cmd-K` for Chat,
 `Ctrl/Cmd-Shift-M` for Memory, `Ctrl/Cmd-Shift-P` for Processes, and
 `Ctrl/Cmd-,` for Settings.
 
+The Skills view lists installed skill manifests and can install a local skill
+directory when it contains `SKILL.md`; existing skills are never overwritten.
+
 ## Commands
 
 ```sh

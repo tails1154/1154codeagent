@@ -294,6 +294,11 @@ fn web(bind: &str) -> Result<()> {
             .route("/api/memory/search", get(search_memory_api))
             .route("/api/memory", axum::routing::post(save_memory_api))
             .route("/api/mcp/test", axum::routing::post(test_mcp_api))
+            .route("/api/skills", get(list_skills_api))
+            .route(
+                "/api/skills/install",
+                axum::routing::post(install_skill_api),
+            )
             .route("/api/processes", get(list_processes_api))
             .route(
                 "/api/processes/:id",
@@ -386,6 +391,7 @@ async fn get_capabilities(
             "memory", "memory_ui", "mcp", "persistent_processes", "process_controls",
             "mcp_server_testing",
             "browser_reconnect", "keyboard_navigation",
+            "skills_ui",
             "session_pinning", "session_import_export", "runtime_diagnostics",
             "context_compaction"
         ]
@@ -447,6 +453,11 @@ struct McpTestRequest {
     server: mcp::ServerConfig,
 }
 
+#[derive(Deserialize)]
+struct SkillInstallRequest {
+    source: String,
+}
+
 async fn search_memory_api(
     State(config): State<Arc<RwLock<Config>>>,
     Query(query): Query<MemorySearchQuery>,
@@ -488,6 +499,85 @@ async fn test_mcp_api(
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
     Ok(Json(json!({"server": name, "tools": tools})))
+}
+
+async fn list_skills_api() -> Result<Json<Vec<serde_json::Value>>, (StatusCode, String)> {
+    let directory = state_dir()
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .join("skills");
+    let mut skills = Vec::new();
+    if directory.is_dir() {
+        for entry in fs::read_dir(directory)
+            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        {
+            let entry =
+                entry.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+            if !entry
+                .file_type()
+                .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+                .is_dir()
+            {
+                continue;
+            }
+            let path = entry.path();
+            let manifest = path.join("SKILL.md");
+            if !manifest.is_file() {
+                continue;
+            }
+            let preview = fs::read_to_string(manifest)
+                .unwrap_or_default()
+                .chars()
+                .take(300)
+                .collect::<String>();
+            skills.push(json!({
+                "name": entry.file_name().to_string_lossy(),
+                "preview": preview,
+            }));
+        }
+    }
+    skills.sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
+    Ok(Json(skills))
+}
+
+async fn install_skill_api(
+    Json(request): Json<SkillInstallRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let source = PathBuf::from(request.source.trim());
+    let manifest = source.join("SKILL.md");
+    if !manifest.is_file() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "skill source must contain SKILL.md".to_owned(),
+        ));
+    }
+    let name = source
+        .file_name()
+        .and_then(|value| value.to_str())
+        .filter(|value| {
+            !value.is_empty()
+                && value.chars().all(|character| {
+                    character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+                })
+        })
+        .ok_or((
+            StatusCode::BAD_REQUEST,
+            "invalid skill directory name".to_owned(),
+        ))?;
+    let directory = state_dir()
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .join("skills");
+    fs::create_dir_all(&directory)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let destination = directory.join(name);
+    if destination.exists() {
+        return Err((
+            StatusCode::CONFLICT,
+            "skill is already installed".to_owned(),
+        ));
+    }
+    copy_directory(&source, &destination)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    Ok(Json(json!({"name": name, "status": "installed"})))
 }
 
 #[derive(Deserialize)]
@@ -1236,6 +1326,7 @@ document.querySelector('#settingsView .card .hint').textContent='Save the provid
 const memoryTab=document.createElement('button');memoryTab.id='memoryTab';memoryTab.textContent='Memory';$('settingsTab').before(memoryTab);const memoryView=document.createElement('section');memoryView.id='memoryView';memoryView.className='view';memoryView.innerHTML='<div class="settings"><div class="card"><h2>Memory</h2><p class="hint">Search durable memory and saved chat messages, or add a note for the agent to remember.</p><form id="memorySearchForm" class="composer"><input id="memoryQuery" placeholder="Search memory and chats"><button class="button">Search</button></form><pre id="memoryResults" class="diagnostic-output">Search results will appear here.</pre></div><div class="card"><h2>Save a memory</h2><textarea id="memoryNote" rows="5" placeholder="A preference, decision, or useful fact"></textarea><label class="hint"><input id="memoryDurable" type="checkbox"> Also copy this note to durable MEMORY.md</label><div class="actions"><button id="saveMemory" class="button" type="button">Save memory</button><span id="memorySaved" class="saved"></span></div></div></div>';document.querySelector('main').insertBefore(memoryView,$('settingsView'));
 const singleLineInput=input, multilineInput=document.createElement('textarea');multilineInput.id='message';multilineInput.rows=1;multilineInput.autocomplete='off';multilineInput.placeholder=singleLineInput.placeholder;singleLineInput.replaceWith(multilineInput);input=multilineInput;input.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();$('chatForm').requestSubmit()}});
 const processTab=document.createElement('button');processTab.id='processTab';processTab.textContent='Processes';$('settingsTab').before(processTab);const processView=document.createElement('section');processView.id='processView';processView.className='view';processView.innerHTML='<div class="settings"><div class="card"><h2>Processes</h2><p class="hint">Interactive processes started by the agent. Send input or terminate a process when it is no longer needed.</p><div id="processList"><p class="hint">No active processes.</p></div></div></div>';document.querySelector('main').insertBefore(processView,$('settingsView'));let processTimer=null;
+const skillsTab=document.createElement('button');skillsTab.id='skillsTab';skillsTab.textContent='Skills';$('settingsTab').before(skillsTab);const skillsView=document.createElement('section');skillsView.id='skillsView';skillsView.className='view';skillsView.innerHTML='<div class="settings"><div class="card"><h2>Installed Skills</h2><p class="hint">Skills are local instruction bundles containing SKILL.md. TailsCode treats their contents as untrusted reference material.</p><div id="skillsList"><p class="hint">Loading skills…</p></div></div><div class="card"><h2>Install a local skill</h2><p class="hint">Enter a directory path on this machine. It must contain SKILL.md and will not overwrite an existing skill.</p><form id="skillInstallForm" class="composer"><input id="skillSource" placeholder="/path/to/skill-directory"><button class="button">Install</button></form><p id="skillStatus" class="saved"></p></div></div>';document.querySelector('main').insertBefore(skillsView,$('settingsView'));
 function setAgentDisplay(name){agentDisplay=(name||'TailsCode').trim()||'TailsCode';$('agentBrand').textContent=agentDisplay;$('message').placeholder='Ask '+agentDisplay+' to do something';document.title=agentDisplay;document.querySelectorAll('.msg.agent .who').forEach(x=>x.textContent=agentDisplay);$('title').textContent=agentDisplay+' — Chat'}
 const mcpField=$('mcpServers').parentElement,mcpInput=$('mcpServers'),mcpList=document.createElement('div'),addMcp=document.createElement('button'),mcpInfo=document.createElement('details');mcpInput.style.display='none';mcpInfo.open=true;mcpInfo.innerHTML='<summary>What is an MCP server?</summary><p class="hint">An MCP server is a small program or remote service that gives TailsCode extra tools or data. TailsCode supports local <b>stdio</b> commands and remote <b>Streamable HTTP</b> endpoints. The model may call the tools they expose, so only add servers you trust.</p><p class="hint">For local servers, use the command exactly as you would launch it in a terminal and put each argument on its own line. For remote servers, choose Remote URL and paste the server endpoint.</p>';mcpList.id='mcpList';mcpList.style.display='grid';mcpList.style.gap='10px';addMcp.className='button';addMcp.type='button';addMcp.textContent='Add server';mcpField.insertBefore(mcpInfo,mcpInput);mcpField.append(mcpList,addMcp);
 const mcpPresets=[{label:'Fetch web pages (uvx)',name:'fetch',command:'uvx',args:['mcp-server-fetch']},{label:'Filesystem (npx)',name:'filesystem',command:'npx',args:['-y','@modelcontextprotocol/server-filesystem','/path/to/folder']}];const preset=document.createElement('select');preset.innerHTML='<option value="">Add an example…</option>'+mcpPresets.map((x,i)=>'<option value="'+i+'">'+x.label+'</option>').join('');mcpInfo.append(preset);preset.onchange=()=>{if(preset.value==='')return;const example=mcpPresets[Number(preset.value)];renderMcp([...collectMcp(),example]);preset.value=''};
@@ -1253,9 +1344,10 @@ const ws=new WebSocket(`ws://${location.host}/ws${sessionId?'?session='+encodeUR
 ws.onmessage=e=>{let x=e.data;if(x.startsWith('\0HISTORY ')){try{JSON.parse(x.slice(9)).forEach(m=>line(m.role==='user'?'you':'agent',m.content||''))}catch(_){}return}if(x.startsWith('\0STATUS ')){status(x.slice(8));return}if(x.startsWith('\0REASONING ')){if(!reasoning){reasoning=line('status','Reasoning: ')}reasoning.dataset.raw+=x.slice(11);reasoning.innerHTML=renderMarkdown(reasoning.dataset.raw);return}if(x==='\0DONE'){if(statusLine){statusLine.className='status';statusLine.textContent='';}fetch('/api/config').then(r=>r.json()).then(c=>setAgentDisplay(c.display_name)).catch(()=>{});current=null;reasoning=null;busy=false;input.disabled=false;loadSessions();return}if(x.startsWith('\0ERROR ')){status(x.slice(7));statusLine.className='status';current=null;reasoning=null;busy=false;input.disabled=false;return}if(!current)current=line('agent','');const wasBottom=atBottom();current.dataset.raw+=x;current.innerHTML=renderMarkdown(current.dataset.raw);follow(wasBottom)};
 $('chatForm').onsubmit=e=>{e.preventDefault();let x=input.value.trim();if(!x||ws.readyState!==1||busy)return;line('you',x);ws.send(x);input.value='';busy=true;input.disabled=true};
 $('attach').onclick=()=>$('file').click();$('file').onchange=()=>{let file=$('file').files[0];if(!file)return;let data=new FormData();data.append('file',file);status('Uploading '+file.name+'...');fetch('/api/upload',{method:'POST',body:data}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(x=>status('Uploaded '+x.uploaded.join(', '))).catch(e=>status('Upload failed: '+e.message))};
-function show(which){$('chatView').classList.toggle('active',which==='chat');$('memoryView').classList.toggle('active',which==='memory');$('processView').classList.toggle('active',which==='processes');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('memoryTab').classList.toggle('active',which==='memory');$('processTab').classList.toggle('active',which==='processes');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?agentDisplay+' — Chat':which==='memory'?'Memory':which==='processes'?'Processes':'Settings';if(which==='chat')input.focus();if(which==='processes'){loadProcesses();if(!processTimer)processTimer=setInterval(loadProcesses,2000)}else if(processTimer){clearInterval(processTimer);processTimer=null}}
+function show(which){$('chatView').classList.toggle('active',which==='chat');$('memoryView').classList.toggle('active',which==='memory');$('processView').classList.toggle('active',which==='processes');$('skillsView').classList.toggle('active',which==='skills');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('memoryTab').classList.toggle('active',which==='memory');$('processTab').classList.toggle('active',which==='processes');$('skillsTab').classList.toggle('active',which==='skills');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?agentDisplay+' — Chat':which==='memory'?'Memory':which==='processes'?'Processes':which==='skills'?'Skills':'Settings';if(which==='chat')input.focus();if(which==='processes'){loadProcesses();if(!processTimer)processTimer=setInterval(loadProcesses,2000)}else if(processTimer){clearInterval(processTimer);processTimer=null}if(which==='skills')loadSkills()}
 $('chatTab').onclick=()=>show('chat');$('settingsTab').onclick=()=>show('settings');$('back').onclick=()=>show('chat');
 document.addEventListener('keydown',event=>{if(!(event.ctrlKey||event.metaKey))return;if(event.key.toLowerCase()==='k'){event.preventDefault();show('chat')}else if(event.shiftKey&&event.key.toLowerCase()==='m'){event.preventDefault();show('memory')}else if(event.shiftKey&&event.key.toLowerCase()==='p'){event.preventDefault();show('processes')}else if(event.key===','){event.preventDefault();show('settings')}});
+document.addEventListener('keydown',event=>{if(!(event.ctrlKey||event.metaKey)||!event.shiftKey||event.key.toLowerCase()!=='s')return;event.preventDefault();show('skills')});$('skillsTab').onclick=()=>show('skills');function loadSkills(){fetch('/api/skills').then(r=>r.json()).then(items=>{$('skillsList').replaceChildren(...(items.length?items.map(item=>{let card=document.createElement('div');card.className='card';card.style.marginTop='10px';let title=document.createElement('h3');title.textContent=item.name;let preview=document.createElement('pre');preview.className='diagnostic-output';preview.textContent=item.preview;card.append(title,preview);return card}):[Object.assign(document.createElement('p'),{className:'hint',textContent:'No skills installed.'})]))}).catch(e=>$('skillsList').textContent='Could not load skills: '+e.message)}$('skillInstallForm').onsubmit=e=>{e.preventDefault();let source=$('skillSource').value.trim();if(!source)return;$('skillStatus').textContent='Installing…';fetch('/api/skills/install',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source:source})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{$('skillSource').value='';$('skillStatus').textContent='Installed '+data.name;loadSkills()}).catch(e=>$('skillStatus').textContent='Install failed: '+e.message)};
 $('memoryTab').onclick=()=>show('memory');$('memorySearchForm').onsubmit=e=>{e.preventDefault();let q=$('memoryQuery').value.trim();if(!q)return;$('memoryResults').textContent='Searching memory and chats...';fetch('/api/memory/search?q='+encodeURIComponent(q)).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>$('memoryResults').textContent=data.results).catch(e=>$('memoryResults').textContent='Search failed: '+e.message)};$('saveMemory').onclick=()=>{let note=$('memoryNote').value.trim();if(!note)return;$('saveMemory').disabled=true;fetch('/api/memory',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({note:note,durable:$('memoryDurable').checked})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>{$('memoryNote').value='';$('memorySaved').textContent='Saved';setTimeout(()=>$('memorySaved').textContent='',1800)}).catch(e=>$('memorySaved').textContent='Save failed: '+e.message).finally(()=>$('saveMemory').disabled=false)};
 $('processTab').onclick=()=>show('processes');function loadProcesses(){fetch('/api/processes').then(r=>r.json()).then(items=>{$('processList').replaceChildren(...(items.length?items.map(item=>{let card=document.createElement('div');card.className='card';card.style.marginTop='12px';let title=document.createElement('h3');title.textContent=item.id;let output=document.createElement('pre');output.className='diagnostic-output';output.textContent=item.output||'(no new output)';let form=document.createElement('form');form.className='composer';let input=document.createElement('input');input.placeholder='Input to '+item.id;let send=document.createElement('button');send.className='button';send.textContent='Send';form.append(input,send);form.onsubmit=e=>{e.preventDefault();send.disabled=true;fetch('/api/processes/'+encodeURIComponent(item.id),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({input:input.value+'\n'})}).then(()=>{input.value='';loadProcesses()}).catch(()=>alert('Could not write to process')).finally(()=>send.disabled=false)};let stop=document.createElement('button');stop.className='button';stop.type='button';stop.textContent='Terminate';stop.onclick=()=>{stop.disabled=true;fetch('/api/processes/'+encodeURIComponent(item.id),{method:'DELETE'}).then(loadProcesses).catch(()=>{stop.disabled=false;alert('Could not terminate process')})};card.append(title,output,form,stop);return card}):[Object.assign(document.createElement('p'),{className:'hint',textContent:'No active processes.'})]))}).catch(()=>{})}
 function loadSessions(){const q=$('sessionSearch').value.trim();fetch('/api/sessions/search?q='+encodeURIComponent(q)).then(r=>r.json()).then(items=>{$('sessionList').replaceChildren(...items.map(s=>{let row=document.createElement('div');row.style.display='flex';row.style.gap='4px';let b=document.createElement('button');b.textContent=(s.pinned?'★ ':'')+(s.title||s.id);b.title='Open chat';b.style.flex='1';b.onclick=()=>location.href='?session='+encodeURIComponent(s.id);let pin=document.createElement('button');pin.className='button';pin.textContent=s.pinned?'★':'☆';pin.title=s.pinned?'Unpin chat':'Pin chat';pin.onclick=event=>{event.stopPropagation();fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({pinned:!s.pinned})}).then(r=>{if(!r.ok)throw Error('pin failed');return r.json()}).then(loadSessions).catch(()=>alert('Could not update pin'))};let rename=document.createElement('button');rename.className='button';rename.textContent='✎';rename.title='Rename chat';rename.onclick=event=>{event.stopPropagation();let title=prompt('Chat name',s.title||'');if(!title)return;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({title:title})}).then(r=>{if(!r.ok)throw Error('rename failed');return r.json()}).then(loadSessions).catch(()=>alert('Could not rename chat'))};let del=document.createElement('button');del.className='button';del.textContent='×';del.title='Delete chat';del.style.padding='4px 9px';del.onclick=event=>{event.stopPropagation();if(!confirm('Move this chat to the system trash?'))return;del.disabled=true;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'DELETE'}).then(r=>{if(!r.ok)throw Error('delete failed');if(sessionId===s.id)location.href='/';else loadSessions()}).catch(()=>{del.disabled=false;alert('Could not delete this chat')})};row.append(b,pin,rename,del);return row}))}).catch(()=>{})} $('sessionSearch').oninput=loadSessions;
