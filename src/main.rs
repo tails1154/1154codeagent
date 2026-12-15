@@ -111,6 +111,11 @@ enum Command {
     Uninstall,
     /// Update an installed binary from the executable currently being run.
     Update(UpdateArgs),
+    /// Manage the per-user TailsCode web service.
+    Service {
+        #[command(subcommand)]
+        command: ServiceCommand,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -144,6 +149,18 @@ enum PluginsCommand {
     Enable { name: String },
     /// Disable an installed plugin without removing it.
     Disable { name: String },
+}
+
+#[derive(Subcommand, Debug)]
+enum ServiceCommand {
+    /// Start and enable the web service.
+    Start,
+    /// Stop and disable the web service.
+    Stop,
+    /// Restart the web service.
+    Restart,
+    /// Print the service status.
+    Status,
 }
 
 #[derive(clap::Args, Debug)]
@@ -268,6 +285,7 @@ fn main() -> Result<()> {
         Command::Trash { paths } => trash(&paths),
         Command::Uninstall => uninstall(),
         Command::Update(args) => update_binary(args.local),
+        Command::Service { command } => service_command(command),
     }
 }
 
@@ -4286,6 +4304,29 @@ fn restart_user_service(binary: &Path) -> Result<()> {
         anyhow::bail!("systemd could not restart tailscode-web.service");
     }
     println!("Restarted tailscode-web.service");
+    Ok(())
+}
+
+fn service_command(command: ServiceCommand) -> Result<()> {
+    let unit = dirs::config_dir()
+        .context("could not determine the user config directory")?
+        .join("systemd/user/tailscode-web.service");
+    if !unit.is_file() {
+        anyhow::bail!("TailsCode user service is not installed; run tailscode setup first");
+    }
+    let args: Vec<&str> = match command {
+        ServiceCommand::Start => vec!["--user", "enable", "--now", "tailscode-web.service"],
+        ServiceCommand::Stop => vec!["--user", "disable", "--now", "tailscode-web.service"],
+        ServiceCommand::Restart => vec!["--user", "restart", "tailscode-web.service"],
+        ServiceCommand::Status => vec!["--user", "status", "--no-pager", "tailscode-web.service"],
+    };
+    let status = std::process::Command::new("systemctl")
+        .args(args)
+        .status()
+        .context("running systemctl for the TailsCode user service")?;
+    if !status.success() {
+        anyhow::bail!("systemctl command failed for tailscode-web.service");
+    }
     Ok(())
 }
 

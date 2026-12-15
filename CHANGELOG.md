@@ -33,6 +33,8 @@
   partially written target if copying is interrupted.
 - Local updates now repoint an existing user service unit to the updated local
   binary before daemon-reloading and restarting it.
+- Added `tailscode service start|stop|restart|status` for explicit user-service
+  lifecycle management.
 - Browser chat with WebSocket streaming, Markdown rendering, reasoning and
   tool activity, loaders, multiline input, file uploads, and agent-name labels.
 - Interrupted WebSocket turns are checkpointed into the current session instead

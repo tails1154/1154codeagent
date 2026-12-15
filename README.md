@@ -172,6 +172,8 @@ tailscode memory "note to remember"
 tailscode shell "command"
 tailscode trash PATH...
 tailscode update --local
+tailscode service status
+tailscode service restart
 tailscode uninstall
 ```
 
