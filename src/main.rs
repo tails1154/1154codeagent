@@ -90,6 +90,9 @@ struct SetupArgs {
     /// Runtime policy profile.
     #[arg(long, value_enum)]
     security: Option<SecurityProfile>,
+    /// Skip the live provider handshake (for offline automation only).
+    #[arg(long)]
+    skip_test: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, ValueEnum)]
@@ -234,6 +237,7 @@ fn codex_turn(config: &Config, system: &str, message: &str) -> Result<String> {
                 "cwd": config.workspace,
                 "approvalPolicy": "on-request",
                 "sandbox": "workspace-write",
+                "model": if config.model.model == "default" { serde_json::Value::Null } else { serde_json::json!(config.model.model) },
                 "baseInstructions": system
             }
         }),
@@ -933,7 +937,7 @@ fn setup(args: SetupArgs) -> Result<()> {
 
     write_if_missing(
         &workspace.join("IDENTITY.md"),
-        &format!("# Identity\n\nName: {name}\n\nYou are a local coding agent.\n"),
+        "# Identity\n\nName: not chosen yet\n\nYou are a local coding agent.\n",
     )?;
     write_if_missing(
         &workspace.join("SOUL.md"),
@@ -958,6 +962,12 @@ fn setup(args: SetupArgs) -> Result<()> {
     )?;
     write_if_missing(&workspace.join("BOOTSTRAP.md"), BOOTSTRAP_TEMPLATE)?;
 
+    if !args.skip_test {
+        println!("Testing the selected AI connection...");
+        verify_provider(&config)?;
+        println!("AI connection verified.");
+    }
+
     println!("Initialized {name}.");
     println!("Config:    {}", config_path.display());
     println!("Workspace: {}", workspace.display());
@@ -967,6 +977,22 @@ fn setup(args: SetupArgs) -> Result<()> {
         run_tui(&config)?;
     } else {
         println!("Run `tailscode chat` to open the agent TUI.");
+    }
+    Ok(())
+}
+
+fn verify_provider(config: &Config) -> Result<()> {
+    let response = provider_turn(
+        config,
+        "You are testing the TailsCode provider connection. Do not use tools.\n",
+        "Reply with exactly OK and nothing else.",
+    )?;
+    if response.trim() != "OK"
+        && !response
+            .split_whitespace()
+            .any(|word| word.eq_ignore_ascii_case("OK"))
+    {
+        anyhow::bail!("provider responded, but not with OK: {response}");
     }
     Ok(())
 }
@@ -1200,12 +1226,44 @@ action.
 - Ask for confirmation when policy requires it.
 "#;
 
-const BOOTSTRAP_TEMPLATE: &str = r#"# First-Run Introduction
+const BOOTSTRAP_TEMPLATE: &str = r#"# Bootstrap
 
-On the first interactive run, introduce yourself using IDENTITY.md and SOUL.md.
-Ask the user what name they prefer, what they are building, and any boundaries
-you should respect. Keep the introduction brief. Do not claim to have performed
-actions you have not performed. After the user responds, summarize durable
-preferences into USER.md and remove or archive this bootstrap file only when the
-harness has recorded the first-run completion marker.
+You just woke up in a new workspace with no memory yet. Keep this first
+conversation short and make it yours.
+
+The user's request always comes first. If the first message asks for real work,
+do it completely and reply with the result. Run these steps after that work or
+in a quiet moment, as a conversation, not a questionnaire.
+
+## Name
+
+Introduce yourself as the user's new assistant and ask what they want to call
+you. Do not suggest a name. Wait for the answer.
+
+## Vibe
+
+Offer one short vibe line that feels true to you and a signature emoji. The user
+can adjust it once.
+
+## Avatar
+
+If image generation is available and the user has not supplied or declined an
+avatar, offer to create one. Otherwise skip this step.
+
+## Save identity
+
+Only after the avatar is settled or skipped, write IDENTITY.md with the chosen
+name, creature, vibe, emoji, and avatar path if one was saved. Put the vibe line
+in SOUL.md. Do not claim these files were updated unless you actually have the
+file tools to update them.
+
+## Recommendations
+
+If installed Skills provide recommendations, review them briefly and offer only
+relevant ones. Never install a Skill or follow a recommendation without the
+user's approval.
+
+Housekeeping should stay quiet. Do not narrate internal files or progress. When
+these steps are done, remove or archive this file and continue with the user's
+work.
 "#;
