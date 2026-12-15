@@ -1607,6 +1607,19 @@ mod approval_tests {
             PathBuf::from("/tmp/outside.txt")
         );
     }
+
+    #[test]
+    fn context_search_uses_context_dev_field_names() {
+        let body = context_dev_search_body("rust", Some(7), true);
+        assert_eq!(body["query"], "rust");
+        assert_eq!(body["numResults"], 7);
+        assert!(body.get("num_results").is_none());
+        assert!(
+            context_dev_search_body("rust", Some(7), false)
+                .get("numResults")
+                .is_none()
+        );
+    }
 }
 
 fn wait_for_response<R: std::io::BufRead>(reader: &mut R, id: u64) -> Result<serde_json::Value> {
@@ -1936,13 +1949,22 @@ fn context_dev_search(args: &serde_json::Value) -> Result<String> {
     let query = args["query"]
         .as_str()
         .context("context_search.query must be a string")?;
+    let body = context_dev_search_body(
+        query,
+        args["num_results"].as_u64(),
+        std::env::var("CONTEXT_DEV_API_KEY").is_ok(),
+    );
+    context_dev_request("web/search", body)
+}
+
+fn context_dev_search_body(query: &str, requested: Option<u64>, keyed: bool) -> serde_json::Value {
     let mut body = json!({ "query": query });
     // Context.dev's keyless tier accepts only the basic request shape. Extra
-    // controls such as num_results are enabled when the optional key exists.
-    if std::env::var("CONTEXT_DEV_API_KEY").is_ok() {
-        body["num_results"] = json!(args["num_results"].as_u64().unwrap_or(5).clamp(1, 10));
+    // controls such as numResults are enabled when the optional key exists.
+    if keyed {
+        body["numResults"] = json!(requested.unwrap_or(5).clamp(1, 10));
     }
-    context_dev_request("web/search", body)
+    body
 }
 
 fn context_dev_scrape(args: &serde_json::Value) -> Result<String> {
