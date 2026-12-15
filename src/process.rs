@@ -57,6 +57,10 @@ impl ProcessManager {
         Ok(id)
     }
 
+    pub fn len(&self) -> usize {
+        self.sessions.len()
+    }
+
     pub fn write(&mut self, id: &str, input: &str) -> Result<String> {
         let session = self
             .sessions
@@ -131,6 +135,7 @@ mod tests {
                 directory.path(),
             )
             .unwrap();
+        assert_eq!(manager.len(), 1);
         std::thread::sleep(std::time::Duration::from_millis(25));
         let output = manager.write(&id, "hello\n").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(25));
@@ -143,5 +148,6 @@ mod tests {
                 .any(|(session, _)| session == &id)
         );
         assert!(manager.terminate(&id).unwrap().contains(&id));
+        assert_eq!(manager.len(), 0);
     }
 }

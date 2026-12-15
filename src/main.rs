@@ -382,7 +382,9 @@ async fn get_capabilities(
         "tools": tools,
         "features": [
             "streaming", "reasoning_events", "markdown", "uploads", "sessions",
-            "memory", "mcp", "persistent_processes", "context_compaction"
+            "memory", "memory_ui", "mcp", "persistent_processes", "process_controls",
+            "session_pinning", "session_import_export", "runtime_diagnostics",
+            "context_compaction"
         ]
     })))
 }
@@ -404,6 +406,10 @@ async fn get_diagnostics(
             .unwrap_or(false),
         ProviderKind::LlamaServer => true,
     };
+    let active_processes = web_process_manager()
+        .lock()
+        .map(|manager| manager.len())
+        .unwrap_or(0);
     Ok(Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "provider": format!("{:?}", config.model.provider),
@@ -415,6 +421,7 @@ async fn get_diagnostics(
         "bootstrap_pending": !config.bootstrap_started && config.workspace.join("BOOTSTRAP.md").exists(),
         "state_dir_exists": state.is_dir(),
         "sessions_dir_exists": state.join("sessions").is_dir(),
+        "active_processes": active_processes,
         "mcp_configured": config.mcp_servers.iter().filter(|server| server.enabled).count(),
         "exa_configured": std::env::var("EXA_API_KEY").is_ok() || load_exa_key().ok().flatten().is_some(),
     })))
