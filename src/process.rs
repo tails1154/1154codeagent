@@ -74,6 +74,17 @@ impl ProcessManager {
         session.output.try_iter().collect()
     }
 
+    pub fn snapshots(&mut self) -> Vec<(String, String)> {
+        let mut ids: Vec<_> = self.sessions.keys().cloned().collect();
+        ids.sort();
+        ids.into_iter()
+            .map(|id| {
+                let output = self.poll(&id);
+                (id, output)
+            })
+            .collect()
+    }
+
     pub fn terminate(&mut self, id: &str) -> Result<String> {
         let mut session = self
             .sessions
@@ -125,6 +136,12 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(25));
         let output = format!("{output}{}", manager.poll(&id));
         assert!(output.contains("received:hello"), "output was: {output}");
+        assert!(
+            manager
+                .snapshots()
+                .iter()
+                .any(|(session, _)| session == &id)
+        );
         assert!(manager.terminate(&id).unwrap().contains(&id));
     }
 }

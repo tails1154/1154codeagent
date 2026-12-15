@@ -75,7 +75,9 @@ lists, searches, renames, pins, Markdown/JSON exports, JSON imports, and can mov
 the operating-system trash. The browser also provides a Memory view for
 searching chats/Markdown memory and saving durable notes. The local server
 exposes `/api/health`, `/api/capabilities`, redacted `/api/diagnostics`, and
-`/api/memory/*` endpoints for integrations and service monitoring.
+`/api/memory/*` endpoints for integrations and service monitoring. The
+Processes view lists interactive agent processes, accepts stdin, and can
+terminate them.
 
 ## Commands
 
