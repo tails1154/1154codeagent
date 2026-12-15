@@ -2537,8 +2537,9 @@ fn draw_tui(
             .block(
                 Block::default()
                     .title(format!(
-                        " TailsCode — {} (↑/↓ scroll, Enter send, Ctrl-C/Esc quit) {} ",
-                        config.agent_name, status
+                        " {} (↑/↓ scroll, Enter send, Ctrl-C/Esc quit) {} ",
+                        workspace_agent_name(&config.workspace, "TailsCode"),
+                        status
                     ))
                     .borders(Borders::ALL),
             )
