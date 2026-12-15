@@ -68,6 +68,8 @@
   20 MiB per-file limit.
 - Browser uploads now show percentage progress while transferring.
 - Active browser uploads can now be cancelled from the attachment control.
+- One-shot shell execution now has a two-minute timeout and points timed-out
+  work toward persistent process tools.
 
 ### Maintenance
 

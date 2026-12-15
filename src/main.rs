@@ -35,7 +35,7 @@ use std::{
         Arc, Mutex, OnceLock, RwLock,
         mpsc::{self, Receiver, TryRecvError},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 mod mcp;
@@ -409,6 +409,7 @@ async fn get_capabilities(
             "stream_cancel",
             "escape_cancel",
             "bounded_http_timeouts",
+            "bounded_shell_execution",
             "memory", "memory_ui", "mcp", "persistent_processes", "process_controls",
             "mcp_server_testing",
             "browser_reconnect", "keyboard_navigation",
@@ -1794,6 +1795,38 @@ fn http_client() -> Result<reqwest::blocking::Client> {
         .context("building HTTP client")
 }
 
+const SHELL_TIMEOUT: Duration = Duration::from_secs(120);
+
+fn run_shell_command(command: &str, cwd: &Path) -> Result<(std::process::Output, bool)> {
+    run_shell_command_with_timeout(command, cwd, SHELL_TIMEOUT)
+}
+
+fn run_shell_command_with_timeout(
+    command: &str,
+    cwd: &Path,
+    timeout: Duration,
+) -> Result<(std::process::Output, bool)> {
+    let mut child = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .current_dir(cwd)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .context("starting shell command")?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        if child.try_wait()?.is_some() {
+            return Ok((child.wait_with_output()?, false));
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            return Ok((child.wait_with_output()?, true));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 fn provider_turn(config: &Config, system: &str, message: &str) -> Result<String> {
     let mut response = String::new();
     provider_turn_stream(config, system, message, |delta| {
@@ -2530,6 +2563,19 @@ mod approval_tests {
         .unwrap();
         assert!(!session.pinned);
     }
+
+    #[test]
+    fn shell_command_timeout_returns_captured_output() {
+        let directory = tempfile::tempdir().unwrap();
+        let (output, timed_out) = run_shell_command_with_timeout(
+            "printf before; sleep 1; printf after",
+            directory.path(),
+            Duration::from_millis(20),
+        )
+        .unwrap();
+        assert!(timed_out);
+        assert!(String::from_utf8_lossy(&output.stdout).contains("before"));
+    }
 }
 
 fn wait_for_response<R: std::io::BufRead>(reader: &mut R, id: u64) -> Result<serde_json::Value> {
@@ -3194,19 +3240,19 @@ fn execute_agent_tool(
                 return Ok(policy::UntrustedToolOutput::new("policy", reason));
             }
             let cwd = permitted_command_cwd(config, args["cwd"].as_str())?;
-            let output = std::process::Command::new("sh")
-                .arg("-c")
-                .arg(command)
-                .current_dir(cwd)
-                .output()
-                .context("executing shell tool")?;
+            let (output, timed_out) = run_shell_command(command, &cwd)?;
             Ok(policy::UntrustedToolOutput::new(
                 "shell",
                 format!(
-                    "stdout:\n{}\nstderr:\n{}\nexit_code: {:?}",
+                    "stdout:\n{}\nstderr:\n{}\nexit_code: {:?}\ntimed_out: {timed_out}{}",
                     String::from_utf8_lossy(&output.stdout),
                     String::from_utf8_lossy(&output.stderr),
-                    output.status.code()
+                    output.status.code(),
+                    if timed_out {
+                        "\nUse process_start for intentional long-running commands."
+                    } else {
+                        ""
+                    }
                 ),
             ))
         }
@@ -3706,14 +3752,11 @@ fn shell(command: &str, cwd: Option<&Path>) -> Result<()> {
         return Ok(());
     }
     let config = load_config()?;
-    let mut process = std::process::Command::new("sh");
-    process.arg("-c").arg(command);
-    process.current_dir(cwd.unwrap_or(&config.workspace));
-    let output = process.output().context("executing shell command")?;
+    let (output, timed_out) = run_shell_command(command, cwd.unwrap_or(&config.workspace))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let content = format!(
-        "stdout:\n{stdout}\nstderr:\n{stderr}\nexit_code: {:?}",
+        "stdout:\n{stdout}\nstderr:\n{stderr}\nexit_code: {:?}\ntimed_out: {timed_out}",
         output.status.code()
     );
     println!(

@@ -45,6 +45,8 @@ The agent can use:
 - `read_file`, `write_file`, `patch`, and `trash` for workspace changes.
 - `shell` for commands, with `process_start`, `process_write`,
   `process_poll`, and `process_terminate` for long-running interactive work.
+  One-shot shell calls are bounded to two minutes; timed-out work should use a
+  persistent process.
 - `memory_search` across Markdown memory and saved chats, plus `memory_save`.
 - `web_search` and `context_scrape` through Context.dev.
 - `web_fetch` for direct URL retrieval.
