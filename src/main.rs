@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod policy;
+
 #[derive(Parser, Debug)]
 #[command(
     name = "tailscode",
@@ -24,6 +26,8 @@ enum Command {
     Setup(SetupArgs),
     /// Print the active configuration and workspace paths.
     Doctor,
+    /// Check a shell command against the active deletion policy.
+    PolicyCheck { command: String },
 }
 
 #[derive(clap::Args, Debug)]
@@ -72,6 +76,7 @@ fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Setup(args) => setup(args),
         Command::Doctor => doctor(),
+        Command::PolicyCheck { command } => policy_check(&command),
     }
 }
 
@@ -155,6 +160,16 @@ fn doctor() -> Result<()> {
     println!("endpoint:  {}", config.model.base_url);
     println!("model:     {}", config.model.model);
     println!("security:  {:?}", config.security);
+    Ok(())
+}
+
+fn policy_check(command: &str) -> Result<()> {
+    match policy::check_shell_command(command) {
+        policy::ShellDecision::Allow => println!("allow"),
+        policy::ShellDecision::RedirectToTrash { reason } => {
+            println!("redirect-to-trash: {reason}");
+        }
+    }
     Ok(())
 }
 
