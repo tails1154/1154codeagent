@@ -36,6 +36,19 @@ enum Command {
     Chat { message: Option<String> },
     /// Check a shell command against the active deletion policy.
     PolicyCheck { command: String },
+    /// Manage installed TailsCode Skills.
+    Skills {
+        #[command(subcommand)]
+        command: SkillsCommand,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum SkillsCommand {
+    /// List skills installed in ~/.tailscode/skills.
+    List,
+    /// Install a skill directory containing SKILL.md.
+    Install { source: PathBuf },
 }
 
 #[derive(clap::Args, Debug)]
@@ -86,6 +99,7 @@ fn main() -> Result<()> {
         Command::Doctor => doctor(),
         Command::Chat { message } => chat(message.as_deref()),
         Command::PolicyCheck { command } => policy_check(&command),
+        Command::Skills { command } => skills(command),
     }
 }
 
@@ -329,6 +343,54 @@ fn policy_check(command: &str) -> Result<()> {
         policy::ShellDecision::Allow => println!("allow"),
         policy::ShellDecision::RedirectToTrash { reason } => {
             println!("redirect-to-trash: {reason}");
+        }
+    }
+    Ok(())
+}
+
+fn skills(command: SkillsCommand) -> Result<()> {
+    let directory = state_dir()?.join("skills");
+    fs::create_dir_all(&directory)?;
+    match command {
+        SkillsCommand::List => {
+            let mut found = false;
+            for entry in fs::read_dir(&directory)? {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    found = true;
+                    println!("{}", entry.file_name().to_string_lossy());
+                }
+            }
+            if !found {
+                println!("No TailsCode Skills installed.");
+            }
+        }
+        SkillsCommand::Install { source } => {
+            let manifest = source.join("SKILL.md");
+            if !manifest.is_file() {
+                anyhow::bail!("skill source must contain SKILL.md: {}", source.display());
+            }
+            let name = source
+                .file_name()
+                .context("skill source has no directory name")?;
+            let destination = directory.join(name);
+            copy_directory(&source, &destination)?;
+            println!("Installed skill: {}", destination.display());
+        }
+    }
+    Ok(())
+}
+
+fn copy_directory(source: &Path, destination: &Path) -> Result<()> {
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let source_path = entry.path();
+        let destination_path = destination.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_directory(&source_path, &destination_path)?;
+        } else {
+            fs::copy(source_path, destination_path)?;
         }
     }
     Ok(())
