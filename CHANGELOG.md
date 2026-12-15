@@ -25,6 +25,8 @@
 - Added a refreshable execution-audit panel to the browser Plugins view.
 - Health and diagnostics now expose installed, enabled, and disabled plugin
   counts for monitoring.
+- Plugin audit storage now rotates on write and retains only the latest 500
+  entries.
 - Browser chat with WebSocket streaming, Markdown rendering, reasoning and
   tool activity, loaders, multiline input, file uploads, and agent-name labels.
 - Interrupted WebSocket turns are checkpointed into the current session instead

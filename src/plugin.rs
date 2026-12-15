@@ -357,8 +357,23 @@ fn append_audit(
     let mut file = fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(path)?;
+        .open(&path)?;
     writeln!(file, "{entry}")?;
+    drop(file);
+    rotate_audit(&path)?;
+    Ok(())
+}
+
+fn rotate_audit(path: &Path) -> Result<()> {
+    let contents = fs::read_to_string(path)?;
+    let lines = contents.lines().collect::<Vec<_>>();
+    if lines.len() <= MAX_AUDIT_ENTRIES {
+        return Ok(());
+    }
+    let retained = lines[lines.len() - MAX_AUDIT_ENTRIES..].join("\n") + "\n";
+    let temporary = path.with_extension("jsonl.tmp");
+    fs::write(&temporary, retained)?;
+    fs::rename(temporary, path)?;
     Ok(())
 }
 
@@ -492,5 +507,22 @@ description = "Echo updated input"
             }],
         };
         assert!(validate_manifest(&manifest).is_err());
+    }
+
+    #[test]
+    fn audit_rotation_keeps_only_the_bounded_tail() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = directory(temp.path()).join("audit.jsonl");
+        fs::create_dir_all(directory(temp.path())).unwrap();
+        let contents = (0..(MAX_AUDIT_ENTRIES + 25))
+            .map(|index| format!(r#"{{"index":{index}}}"#))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&path, contents + "\n").unwrap();
+        rotate_audit(&path).unwrap();
+        assert_eq!(
+            fs::read_to_string(path).unwrap().lines().count(),
+            MAX_AUDIT_ENTRIES
+        );
     }
 }
