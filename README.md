@@ -71,7 +71,9 @@ agent files such as `BOOTSTRAP.md`, `AGENTS.md`, `USER.md`, `SOUL.md`,
 `MEMORY.md`, daily `memory/*.md` notes, uploads, and installed skills.
 
 The browser UI saves chats under `~/.tailscode/sessions`, generates titles,
-lists sessions, and can move individual chats to the operating-system trash.
+lists, searches, renames, exports, imports, and can move individual chats to
+the operating-system trash. The local server also exposes `/api/health` and
+`/api/capabilities` for integrations and service monitoring.
 
 ## Commands
 

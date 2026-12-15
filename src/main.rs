@@ -294,12 +294,14 @@ fn web(bind: &str) -> Result<()> {
             .route("/api/upload", axum::routing::post(upload_file))
             .route("/api/sessions", get(list_sessions))
             .route("/api/sessions/search", get(search_sessions))
+            .route("/api/sessions/import", axum::routing::post(import_session))
             .route(
                 "/api/sessions/:id",
                 get(get_session)
                     .patch(rename_session)
                     .delete(delete_session),
             )
+            .route("/api/sessions/:id/export", get(export_session))
             .with_state(config);
         let listener = tokio::net::TcpListener::bind(address).await?;
         axum::serve(listener, app)
@@ -420,6 +422,13 @@ struct RenameSessionRequest {
     title: String,
 }
 
+#[derive(Deserialize)]
+struct ImportSessionRequest {
+    title: Option<String>,
+    #[serde(default)]
+    messages: Vec<serde_json::Value>,
+}
+
 async fn search_sessions(
     Query(query): Query<SessionSearchQuery>,
 ) -> Result<Json<Vec<SessionRecord>>, (StatusCode, String)> {
@@ -474,6 +483,63 @@ async fn rename_session(
     }
     let mut session = load_session(&id);
     session.title = title.to_owned();
+    save_session(&session)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    Ok(Json(session))
+}
+
+async fn export_session(
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let path =
+        session_path(&id).ok_or((StatusCode::BAD_REQUEST, "invalid session id".to_owned()))?;
+    if !path.exists() {
+        return Err((StatusCode::NOT_FOUND, "session not found".to_owned()));
+    }
+    let session = load_session(&id);
+    Ok(Json(json!({
+        "id": session.id,
+        "title": session.title,
+        "format": "markdown",
+        "content": session_markdown(&session),
+    })))
+}
+
+async fn import_session(
+    Json(request): Json<ImportSessionRequest>,
+) -> Result<Json<SessionRecord>, (StatusCode, String)> {
+    if request.messages.len() > 10_000 {
+        return Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "import contains too many messages".to_owned(),
+        ));
+    }
+    let title = request
+        .title
+        .unwrap_or_else(|| "Imported chat".to_owned())
+        .trim()
+        .to_owned();
+    if title.is_empty() || title.chars().count() > 120 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "title must contain 1 to 120 characters".to_owned(),
+        ));
+    }
+    for message in &request.messages {
+        if !matches!(message["role"].as_str(), Some("user") | Some("assistant"))
+            || message["content"].as_str().is_none()
+        {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "messages must contain user/assistant roles and string content".to_owned(),
+            ));
+        }
+    }
+    let session = SessionRecord {
+        id: new_session_id(),
+        title,
+        messages: request.messages,
+    };
     save_session(&session)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     Ok(Json(session))
@@ -881,6 +947,21 @@ fn save_session(session: &SessionRecord) -> Result<()> {
     Ok(())
 }
 
+fn session_markdown(session: &SessionRecord) -> String {
+    let mut markdown = format!("# {}\n\n", session.title);
+    for message in &session.messages {
+        let role = match message["role"].as_str() {
+            Some("user") => "You",
+            Some("assistant") => "Assistant",
+            Some(other) => other,
+            None => "Unknown",
+        };
+        let content = message["content"].as_str().unwrap_or_default();
+        markdown.push_str(&format!("## {role}\n\n{content}\n\n"));
+    }
+    markdown
+}
+
 fn workspace_agent_name(workspace: &Path, fallback: &str) -> String {
     let Ok(identity) = fs::read_to_string(workspace.join("IDENTITY.md")) else {
         return fallback.to_owned();
@@ -962,7 +1043,7 @@ nav button{display:block;width:100%;text-align:left;border:0;background:transpar
 .msg pre{background:#0a0f1d;border:1px solid var(--line);padding:12px;overflow:auto;border-radius:6px}.msg code{background:#0a0f1d;padding:2px 4px;border-radius:4px}.msg a{color:var(--accent)}
 </style>
 <style>.view.active{overflow:hidden}.chatlog{overflow-y:scroll!important;overflow-x:hidden;flex:1 1 auto;height:0;min-height:0;overscroll-behavior:contain;scrollbar-gutter:stable}.composer textarea{flex:1;min-height:42px;max-height:180px;resize:vertical;background:transparent;border:0;outline:0;color:var(--text);font:inherit;padding:8px}.field:has(#mcpServers)>label{display:none}.tool-event{font-style:normal;padding-left:4px;color:#7dd3fc}.tool-event:before{content:'↳ ';color:#91a0bd}.session-search{width:100%;box-sizing:border-box;margin-top:12px;background:#0c1426;border:1px solid var(--line);border-radius:7px;color:var(--text);padding:8px;font:inherit}</style>
-<div class="shell"><aside class="side"><div class="brand" id="agentBrand">Tails<span>Code</span></div><nav><button id="chatTab" class="active">Chat</button><button id="settingsTab">Settings</button></nav><button id="newChat" class="button">+ New chat</button><input id="sessionSearch" class="session-search" placeholder="Search chats" autocomplete="off"><div id="sessionList" class="sessionList"></div><div class="sidefoot">Local agent workspace</div></aside>
+<div class="shell"><aside class="side"><div class="brand" id="agentBrand">Tails<span>Code</span></div><nav><button id="chatTab" class="active">Chat</button><button id="settingsTab">Settings</button></nav><button id="newChat" class="button">+ New chat</button><button id="exportChat" class="button" title="Export current chat">↓ Export</button><input id="sessionSearch" class="session-search" placeholder="Search chats" autocomplete="off"><div id="sessionList" class="sessionList"></div><div class="sidefoot">Local agent workspace</div></aside>
 <main class="main"><header class="top"><h1 id="title">Chat</h1><div class="pill"><i class="dot"></i><span id="connection">connecting</span></div></header>
 <section id="chatView" class="view active"><div id="log" class="chatlog"></div><form id="chatForm" class="composer"><button id="attach" class="button attach" type="button" title="Attach a file">+</button><input id="file" type="file" hidden><input id="message" autofocus autocomplete="off" placeholder="Ask TailsCode to do something"><button class="button">Send</button></form></section>
 <section id="settingsView" class="view"><div class="settings"><div class="card"><h2>Agent connection</h2><p class="hint">Save the provider and model, then test the connection. Your agent chooses its name during the first bootstrap conversation.</p><div class="field"><label for="provider">Provider</label><select id="provider"><option value="llama-server">llama-server</option><option value="codex-app-server">Codex app-server</option></select></div><div class="field"><label for="baseUrl">llama-server URL</label><input id="baseUrl" placeholder="http://127.0.0.1:8080/v1"></div><div class="field"><label for="model">Model</label><input id="model" list="models" placeholder="gpt-5.6-luna or local model id"><datalist id="models"></datalist></div><div class="field"><label for="security">Security profile</label><select id="security"><option value="standard">Standard</option><option value="hardened">Hardened</option><option value="allow_all">Allow All (rm -rf still goes to trash)</option></select></div><div class="field"><label for="mcpServers">MCP servers (JSON)</label><textarea id="mcpServers" spellcheck="false">[]</textarea></div><div class="actions"><button id="save" class="button" type="button">Save settings</button><button id="test" class="button" type="button">Test connection</button><span id="saved" class="saved"></span></div></div><div class="card"><h2>Runtime</h2><p class="hint">The browser server is running locally. Provider turns, tools, memory, and the trust boundary are handled by the TailsCode process.</p><button id="back" class="button" type="button">Back to chat</button></div></div></section></main></div>
@@ -989,7 +1070,7 @@ $('attach').onclick=()=>$('file').click();$('file').onchange=()=>{let file=$('fi
 function show(which){$('chatView').classList.toggle('active',which==='chat');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?agentDisplay+' — Chat':'Settings';if(which==='chat')input.focus()}
 $('chatTab').onclick=()=>show('chat');$('settingsTab').onclick=()=>show('settings');$('back').onclick=()=>show('chat');
 function loadSessions(){const q=$('sessionSearch').value.trim();fetch('/api/sessions/search?q='+encodeURIComponent(q)).then(r=>r.json()).then(items=>{$('sessionList').replaceChildren(...items.map(s=>{let row=document.createElement('div');row.style.display='flex';row.style.gap='4px';let b=document.createElement('button');b.textContent=s.title||s.id;b.title='Open chat';b.style.flex='1';b.onclick=()=>location.href='?session='+encodeURIComponent(s.id);let rename=document.createElement('button');rename.className='button';rename.textContent='✎';rename.title='Rename chat';rename.onclick=event=>{event.stopPropagation();let title=prompt('Chat name',s.title||'');if(!title)return;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({title:title})}).then(r=>{if(!r.ok)throw Error('rename failed');return r.json()}).then(loadSessions).catch(()=>alert('Could not rename chat'))};let del=document.createElement('button');del.className='button';del.textContent='×';del.title='Delete chat';del.style.padding='4px 9px';del.onclick=event=>{event.stopPropagation();if(!confirm('Move this chat to the system trash?'))return;del.disabled=true;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'DELETE'}).then(r=>{if(!r.ok)throw Error('delete failed');if(sessionId===s.id)location.href='/';else loadSessions()}).catch(()=>{del.disabled=false;alert('Could not delete this chat')})};row.append(b,rename,del);return row}))}).catch(()=>{})} $('sessionSearch').oninput=loadSessions;
-$('newChat').onclick=()=>location.href='/';loadSessions();
+$('newChat').onclick=()=>location.href='/';loadSessions(); $('exportChat').onclick=()=>{if(!sessionId){alert('Send a message before exporting this chat');return}fetch('/api/sessions/'+encodeURIComponent(sessionId)+'/export').then(r=>{if(!r.ok)throw Error('export failed');return r.json()}).then(data=>{let blob=new Blob([data.content],{type:'text/markdown'});let link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=(data.title||sessionId)+'.md';link.click();URL.revokeObjectURL(link.href)}).catch(()=>alert('Could not export chat'))};
 function loadModels(){fetch('/api/models').then(r=>r.json()).then(items=>{$('models').replaceChildren(...items.map(x=>{let o=document.createElement('option');o.value=x;return o}))}).catch(()=>{})}
 $('provider').onchange=loadModels;loadModels();
 fetch('/api/config').then(r=>r.json()).then(c=>{setAgentDisplay(c.display_name);bootstrapStarted=!!c.bootstrap_started;$('provider').value=c.model.provider;$('baseUrl').value=c.model.base_url;$('model').value=c.model.model;$('security').value=c.security;$('mcpServers').value=JSON.stringify(c.mcp_servers||[],null,2);configured=c.configured&&c.verified;if(!configured){show('settings');status('Finish provider setup, save settings, then test the connection')}else if(ws.readyState===1&&!bootstrapStarted)ws.send('\0BOOTSTRAP')});
@@ -1759,6 +1840,22 @@ mod approval_tests {
                 .get("numResults")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn session_export_preserves_roles_and_markdown() {
+        let session = SessionRecord {
+            id: "session-1".into(),
+            title: "Demo chat".into(),
+            messages: vec![
+                json!({"role": "user", "content": "hello"}),
+                json!({"role": "assistant", "content": "## hi"}),
+            ],
+        };
+        let markdown = session_markdown(&session);
+        assert!(markdown.starts_with("# Demo chat"));
+        assert!(markdown.contains("## You\n\nhello"));
+        assert!(markdown.contains("## Assistant\n\n## hi"));
     }
 }
 
