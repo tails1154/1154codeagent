@@ -1580,6 +1580,24 @@ mod approval_tests {
         assert_eq!(models.len(), 3);
         assert!(models.contains(&"gpt-6.3-astra".to_owned()));
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn workspace_file_path_rejects_symlink_escape() {
+        let workspace = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), workspace.path().join("link")).unwrap();
+        let mut config = config(SecurityProfile::Standard);
+        config.workspace = workspace.path().to_path_buf();
+        assert!(workspace_file_path(&config, "link/secret.txt").is_err());
+        assert!(
+            validate_patch_paths(
+                &config,
+                "--- a/link/secret.txt\n+++ b/link/secret.txt\n@@ -1 +1 @@\n-old\n+new\n"
+            )
+            .is_err()
+        );
+    }
 }
 
 fn wait_for_response<R: std::io::BufRead>(reader: &mut R, id: u64) -> Result<serde_json::Value> {
@@ -1707,15 +1725,53 @@ fn workspace_file_path(config: &Config, raw: &str) -> Result<PathBuf> {
     {
         anyhow::bail!("file path may not contain '..'");
     }
+    let workspace = fs::canonicalize(&config.workspace)
+        .with_context(|| format!("resolving workspace {}", config.workspace.display()))?;
     let resolved = if path.is_absolute() {
         path.to_path_buf()
     } else {
-        config.workspace.join(path)
+        workspace.join(path)
     };
-    if !resolved.starts_with(&config.workspace) {
+    if !resolved.starts_with(&workspace) {
         anyhow::bail!("file path must stay inside the workspace");
     }
-    Ok(resolved)
+    let canonical = if resolved.exists() {
+        fs::canonicalize(&resolved)?
+    } else {
+        let mut existing = resolved.as_path();
+        while !existing.exists() {
+            existing = existing
+                .parent()
+                .context("file path has no existing parent")?;
+        }
+        let canonical_existing = fs::canonicalize(existing)?;
+        canonical_existing.join(resolved.strip_prefix(existing)?)
+    };
+    if !canonical.starts_with(&workspace) {
+        anyhow::bail!("file path resolves outside the workspace");
+    }
+    Ok(canonical)
+}
+
+fn validate_patch_paths(config: &Config, patch_text: &str) -> Result<()> {
+    for line in patch_text.lines() {
+        let Some(raw) = line
+            .strip_prefix("--- ")
+            .or_else(|| line.strip_prefix("+++ "))
+            .and_then(|value| value.split_whitespace().next())
+        else {
+            continue;
+        };
+        if raw == "/dev/null" {
+            continue;
+        }
+        let path = raw
+            .strip_prefix("a/")
+            .or_else(|| raw.strip_prefix("b/"))
+            .unwrap_or(raw);
+        workspace_file_path(config, path)?;
+    }
+    Ok(())
 }
 
 fn search_memory(config: &Config, query: &str) -> Result<String> {
@@ -2257,13 +2313,7 @@ fn execute_agent_tool(
             if patch_text.len() > 5_000_000 {
                 anyhow::bail!("refusing patches larger than 5 MiB");
             }
-            for line in patch_text.lines() {
-                if (line.starts_with("--- ") || line.starts_with("+++ "))
-                    && (line.contains("../") || line[4..].starts_with('/'))
-                {
-                    anyhow::bail!("patch paths must stay inside the workspace");
-                }
-            }
+            validate_patch_paths(config, patch_text)?;
             let mut child = std::process::Command::new("patch")
                 .args(["--forward", "--batch", "-p1"])
                 .current_dir(&config.workspace)
@@ -2294,11 +2344,13 @@ fn execute_agent_tool(
                 .context("trash.paths must be an array")?;
             let mut results = Vec::new();
             for value in paths {
-                let path = value.as_str().context("trash path must be a string")?;
+                let raw = value.as_str().context("trash path must be a string")?;
+                let path = workspace_file_path(config, raw)?;
                 let status = std::process::Command::new("gio")
-                    .args(["trash", path])
+                    .arg("trash")
+                    .arg(&path)
                     .status()?;
-                results.push(format!("{path}: {}", status));
+                results.push(format!("{raw}: {}", status));
             }
             Ok(policy::UntrustedToolOutput::new(
                 "trash",
