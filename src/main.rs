@@ -847,13 +847,12 @@ async fn list_processes_api() -> Result<Json<Vec<serde_json::Value>>, (StatusCod
         details
             .into_iter()
             .map(|detail| {
-                let output = manager.poll(&detail.id);
                 json!({
                     "id": detail.id,
                     "command": detail.command,
                     "cwd": detail.cwd,
                     "running": detail.running,
-                    "output": output
+                    "output": detail.output_tail
                 })
             })
             .collect(),

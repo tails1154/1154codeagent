@@ -8,6 +8,8 @@ use std::{
     thread,
 };
 
+const OUTPUT_TAIL_LIMIT: usize = 64 * 1024;
+
 pub struct ProcessManager {
     next_id: u64,
     sessions: HashMap<String, ProcessSession>,
@@ -18,6 +20,7 @@ pub struct ProcessDetails {
     pub id: String,
     pub command: String,
     pub cwd: String,
+    pub output_tail: String,
     pub running: bool,
 }
 
@@ -27,6 +30,7 @@ struct ProcessSession {
     output: Receiver<String>,
     command: String,
     cwd: String,
+    output_tail: String,
 }
 
 impl ProcessManager {
@@ -64,6 +68,7 @@ impl ProcessManager {
                 output: receiver,
                 command: command.to_owned(),
                 cwd: cwd.display().to_string(),
+                output_tail: String::new(),
             },
         );
         Ok(id)
@@ -84,10 +89,10 @@ impl ProcessManager {
     }
 
     pub fn poll(&mut self, id: &str) -> String {
-        let Some(session) = self.sessions.get(id) else {
+        let Some(session) = self.sessions.get_mut(id) else {
             return format!("unknown process session: {id}");
         };
-        session.output.try_iter().collect()
+        collect_output(session)
     }
 
     pub fn details(&mut self) -> Vec<ProcessDetails> {
@@ -96,12 +101,14 @@ impl ProcessManager {
         ids.into_iter()
             .filter_map(|id| {
                 let session = self.sessions.get_mut(&id)?;
+                collect_output(session);
                 let running = session.child.try_wait().ok().flatten().is_none();
                 Some(ProcessDetails {
                     id,
                     command: session.command.clone(),
                     cwd: session.cwd.clone(),
                     running,
+                    output_tail: session.output_tail.clone(),
                 })
             })
             .collect()
@@ -116,11 +123,28 @@ impl ProcessManager {
             Some(status) => status,
             None => session.child.kill().and_then(|_| session.child.wait())?,
         };
-        Ok(format!(
-            "{id} terminated with {status}\n{}",
-            session.output.try_iter().collect::<String>()
-        ))
+        let trailing = collect_output(&mut session);
+        Ok(format!("{id} terminated with {status}\n{trailing}"))
     }
+}
+
+fn collect_output(session: &mut ProcessSession) -> String {
+    let output = session.output.try_iter().collect::<String>();
+    if !output.is_empty() {
+        session.output_tail.push_str(&output);
+        if session.output_tail.chars().count() > OUTPUT_TAIL_LIMIT {
+            session.output_tail = session
+                .output_tail
+                .chars()
+                .rev()
+                .take(OUTPUT_TAIL_LIMIT)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
+        }
+    }
+    output
 }
 
 fn spawn_reader<R>(label: &'static str, stream: R, sender: mpsc::Sender<String>)
@@ -167,6 +191,7 @@ mod tests {
         assert!(details[0].command.contains("read line"));
         assert_eq!(details[0].cwd, directory.path().display().to_string());
         assert!(!details[0].running);
+        assert!(details[0].output_tail.contains("received:hello"));
         assert!(manager.details().iter().any(|detail| detail.id == id));
         assert!(manager.terminate(&id).unwrap().contains(&id));
         assert!(manager.details().is_empty());
