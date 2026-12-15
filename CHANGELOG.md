@@ -42,6 +42,8 @@
 - Process output now retains a bounded 64 KiB tail for reliable browser refreshes.
 - Browser Shell now offers bounded local command history with suggestions and
   keyboard recall.
+- Added a Clear exited action for cleaning completed interactive processes in
+  one step without affecting running children.
 - Workspace bootstrap files, identity handling, skills installation, update
   and uninstall commands, GitHub templates, CI, and project documentation.
 

@@ -126,6 +126,24 @@ impl ProcessManager {
         let trailing = collect_output(&mut session);
         Ok(format!("{id} terminated with {status}\n{trailing}"))
     }
+
+    pub fn clear_exited(&mut self) -> usize {
+        let ids: Vec<String> = self
+            .details()
+            .into_iter()
+            .filter(|detail| !detail.running)
+            .map(|detail| detail.id)
+            .collect();
+        let mut removed = 0;
+        for id in ids {
+            if let Some(mut session) = self.sessions.remove(&id) {
+                let _ = session.child.try_wait();
+                let _ = collect_output(&mut session);
+                removed += 1;
+            }
+        }
+        removed
+    }
 }
 
 fn collect_output(session: &mut ProcessSession) -> String {
@@ -195,6 +213,16 @@ mod tests {
         assert!(manager.details().iter().any(|detail| detail.id == id));
         assert!(manager.terminate(&id).unwrap().contains(&id));
         assert!(manager.details().is_empty());
+        assert_eq!(manager.len(), 0);
+    }
+
+    #[test]
+    fn clear_exited_removes_only_finished_processes() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let mut manager = ProcessManager::new();
+        manager.start("printf 'done\\n'", directory.path()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        assert_eq!(manager.clear_exited(), 1);
         assert_eq!(manager.len(), 0);
     }
 }
