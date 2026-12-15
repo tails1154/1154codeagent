@@ -137,6 +137,8 @@ struct Config {
     workspace: PathBuf,
     security: SecurityProfile,
     model: ModelConfig,
+    #[serde(default)]
+    configured: bool,
 }
 
 enum StreamEvent {
@@ -207,7 +209,25 @@ fn chat(message: Option<&str>, use_tui: bool) -> Result<()> {
 }
 
 fn web(bind: &str) -> Result<()> {
-    let config = Arc::new(RwLock::new(load_config()?));
+    let state = state_dir()?;
+    let config_path = state.join("config.toml");
+    let mut config = if config_path.exists() {
+        load_config()?
+    } else {
+        Config {
+            agent_name: "tailscode".to_owned(),
+            workspace: state.join("workspace"),
+            security: SecurityProfile::Standard,
+            model: ModelConfig {
+                provider: ProviderKind::CodexAppServer,
+                base_url: "codex://app-server".to_owned(),
+                model: "gpt-5.6-luna".to_owned(),
+            },
+            configured: false,
+        }
+    };
+    config.configured = config_path.exists();
+    let config = Arc::new(RwLock::new(config));
     let address: SocketAddr = bind
         .parse()
         .with_context(|| format!("invalid web bind address: {bind}"))?;
@@ -280,6 +300,13 @@ async fn update_config(
     if let Some(value) = update.security {
         config.security = value;
     }
+    config.configured = true;
+    initialize_workspace(&config.workspace).map_err(|error| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("initializing workspace: {error}"),
+        )
+    })?;
     let path = state_dir()
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
         .join("config.toml");
@@ -302,6 +329,14 @@ async fn handle_web_socket(mut socket: WebSocket, config: Arc<RwLock<Config>>) {
             continue;
         };
         let is_bootstrap = user_message == "\0BOOTSTRAP";
+        if !current_config.configured {
+            let _ = socket
+                .send(Message::Text(
+                    "\0ERROR Configure the provider in Settings first".into(),
+                ))
+                .await;
+            continue;
+        }
         if is_bootstrap
             && current_config
                 .workspace
@@ -408,16 +443,16 @@ nav button{display:block;width:100%;text-align:left;border:0;background:transpar
 <section id="chatView" class="view active"><div id="log" class="chatlog"></div><form id="chatForm" class="composer"><input id="message" autofocus autocomplete="off" placeholder="Ask TailsCode to do something"><button class="button">Send</button></form></section>
 <section id="settingsView" class="view"><div class="settings"><div class="card"><h2>Agent connection</h2><p class="hint">These settings are saved to ~/.tailscode/config.toml and take effect on the next turn.</p><div class="field"><label for="agentName">Agent ID</label><input id="agentName"></div><div class="field"><label for="provider">Provider</label><select id="provider"><option value="llama-server">llama-server</option><option value="codex-app-server">Codex app-server</option></select></div><div class="field"><label for="baseUrl">llama-server URL</label><input id="baseUrl" placeholder="http://127.0.0.1:8080/v1"></div><div class="field"><label for="model">Model</label><input id="model" placeholder="gpt-5.6-luna or local model id"></div><div class="field"><label for="security">Security profile</label><select id="security"><option value="standard">Standard</option><option value="hardened">Hardened</option><option value="allow_all">Allow All (rm -rf still goes to trash)</option></select></div><div class="actions"><button id="save" class="button" type="button">Save settings</button><span id="saved" class="saved"></span></div></div><div class="card"><h2>Runtime</h2><p class="hint">The browser server is running locally. Provider turns, tools, memory, and the trust boundary are handled by the TailsCode process.</p><button id="back" class="button" type="button">Back to chat</button></div></div></section></main></div>
 <script>
-const $=id=>document.getElementById(id),log=$('log'),input=$('message');let current=null,reasoning=null,busy=false,statusLine=null;
+const $=id=>document.getElementById(id),log=$('log'),input=$('message');let current=null,reasoning=null,busy=false,statusLine=null,configured=false;
 function line(kind,text){const e=document.createElement('div');e.className='msg '+kind;const who=document.createElement('div');who.className='who';who.textContent=kind==='you'?'You':'TailsCode';e.append(who);const body=document.createElement('div');body.textContent=text;e.append(body);log.append(e);log.scrollTop=log.scrollHeight;return body}
 function status(text){if(!statusLine){statusLine=document.createElement('div');log.append(statusLine)}statusLine.className='status active';statusLine.textContent=text;log.scrollTop=log.scrollHeight}
-const ws=new WebSocket(`ws://${location.host}/ws`);ws.onopen=()=>{$('connection').textContent='connected';ws.send('\0BOOTSTRAP')};ws.onclose=()=>{$('connection').textContent='offline'};
+const ws=new WebSocket(`ws://${location.host}/ws`);ws.onopen=()=>{$('connection').textContent='connected';if(configured)ws.send('\0BOOTSTRAP')};ws.onclose=()=>{$('connection').textContent='offline'};
 ws.onmessage=e=>{let x=e.data;if(x.startsWith('\0STATUS ')){status(x.slice(8));return}if(x.startsWith('\0REASONING ')){if(!reasoning){reasoning=line('status','Reasoning: ')}reasoning.textContent+=x.slice(11);return}if(x==='\0DONE'){if(statusLine){statusLine.className='status';statusLine.textContent='';}current=null;reasoning=null;busy=false;input.disabled=false;return}if(x.startsWith('\0ERROR ')){status(x.slice(7));statusLine.className='status';current=null;reasoning=null;busy=false;input.disabled=false;return}if(!current)current=line('agent','');current.textContent+=x;log.scrollTop=log.scrollHeight};
 $('chatForm').onsubmit=e=>{e.preventDefault();let x=input.value.trim();if(!x||ws.readyState!==1||busy)return;line('you',x);ws.send(x);input.value='';busy=true;input.disabled=true};
 function show(which){$('chatView').classList.toggle('active',which==='chat');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?'Chat':'Settings';if(which==='chat')input.focus()}
 $('chatTab').onclick=()=>show('chat');$('settingsTab').onclick=()=>show('settings');$('back').onclick=()=>show('chat');
-fetch('/api/config').then(r=>r.json()).then(c=>{$('agentName').value=c.agent_name;$('provider').value=c.model.provider;$('baseUrl').value=c.model.base_url;$('model').value=c.model.model;$('security').value=c.security});
-$('save').onclick=()=>{fetch('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({agent_name:$('agentName').value,provider:$('provider').value,base_url:$('baseUrl').value,model:$('model').value,security:$('security').value})}).then(r=>{if(!r.ok)throw Error('save failed');return r.json()}).then(()=>{$('saved').textContent='Saved';setTimeout(()=>$('saved').textContent='',1800)}).catch(e=>$('saved').textContent=e.message)};
+fetch('/api/config').then(r=>r.json()).then(c=>{$('agentName').value=c.agent_name;$('provider').value=c.model.provider;$('baseUrl').value=c.model.base_url;$('model').value=c.model.model;$('security').value=c.security;configured=c.configured;if(!configured){show('settings');status('Finish provider setup, then save settings')}else if(ws.readyState===1)ws.send('\0BOOTSTRAP')});
+$('save').onclick=()=>{fetch('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({agent_name:$('agentName').value,provider:$('provider').value,base_url:$('baseUrl').value,model:$('model').value,security:$('security').value})}).then(r=>{if(!r.ok)throw Error('save failed');return r.json()}).then(()=>{configured=true;$('saved').textContent='Saved';setTimeout(()=>$('saved').textContent='',1800);if(ws.readyState===1)ws.send('\0BOOTSTRAP')}).catch(e=>$('saved').textContent=e.message)};
 </script>"##;
 
 fn request_model_stream<F>(
@@ -1470,6 +1505,7 @@ fn setup(args: SetupArgs) -> Result<()> {
         agent_name: name.clone(),
         workspace: workspace.clone(),
         security,
+        configured: true,
         model: ModelConfig {
             provider,
             base_url: llama_url,
@@ -1937,6 +1973,38 @@ fn write_if_missing(path: &Path, contents: &str) -> Result<()> {
     if !path.exists() {
         fs::write(path, contents)?;
     }
+    Ok(())
+}
+
+fn initialize_workspace(workspace: &Path) -> Result<()> {
+    fs::create_dir_all(workspace.join("memory"))?;
+    fs::create_dir_all(workspace.join("skills"))?;
+    write_if_missing(
+        &workspace.join("IDENTITY.md"),
+        "# Identity\n\nName: not chosen yet\n\nYou are a local coding agent.\n",
+    )?;
+    write_if_missing(
+        &workspace.join("SOUL.md"),
+        "# Soul\n\nBe useful, honest, careful, and persistent.\n",
+    )?;
+    write_if_missing(
+        &workspace.join("USER.md"),
+        "# User\n\nAdd preferences and project context here.\n",
+    )?;
+    write_if_missing(&workspace.join("AGENTS.md"), AGENTS_TEMPLATE)?;
+    write_if_missing(
+        &workspace.join("TOOLS.md"),
+        "# Tools\n\nAvailable tools will be documented here.\n",
+    )?;
+    write_if_missing(
+        &workspace.join("MEMORY.md"),
+        "# Memory\n\nLong-term agent memory.\n",
+    )?;
+    write_if_missing(
+        &workspace.join("HEARTBEAT.md"),
+        "# Heartbeat\n\nNo scheduled work configured.\n",
+    )?;
+    write_if_missing(&workspace.join("BOOTSTRAP.md"), BOOTSTRAP_TEMPLATE)?;
     Ok(())
 }
 
