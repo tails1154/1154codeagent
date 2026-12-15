@@ -288,6 +288,7 @@ fn web(bind: &str) -> Result<()> {
             .route("/ws", get(web_socket))
             .route("/api/health", get(get_health))
             .route("/api/capabilities", get(get_capabilities))
+            .route("/api/diagnostics", get(get_diagnostics))
             .route("/api/config", get(get_config).post(update_config))
             .route("/api/models", get(get_models))
             .route("/api/test", axum::routing::post(test_provider))
@@ -374,6 +375,39 @@ async fn get_capabilities(
             "streaming", "reasoning_events", "markdown", "uploads", "sessions",
             "memory", "mcp", "persistent_processes", "context_compaction"
         ]
+    })))
+}
+
+async fn get_diagnostics(
+    State(config): State<Arc<RwLock<Config>>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let config = cloned_config(&config).ok_or((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "config lock poisoned".to_owned(),
+    ))?;
+    let state =
+        state_dir().map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let provider_available = match config.model.provider {
+        ProviderKind::CodexAppServer => std::process::Command::new("codex")
+            .arg("--version")
+            .output()
+            .map(|output| output.status.success())
+            .unwrap_or(false),
+        ProviderKind::LlamaServer => true,
+    };
+    Ok(Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "provider": format!("{:?}", config.model.provider),
+        "model": config.model.model,
+        "configured": config.configured,
+        "verified": config.verified,
+        "provider_available": provider_available,
+        "workspace_exists": config.workspace.is_dir(),
+        "bootstrap_pending": !config.bootstrap_started && config.workspace.join("BOOTSTRAP.md").exists(),
+        "state_dir_exists": state.is_dir(),
+        "sessions_dir_exists": state.join("sessions").is_dir(),
+        "mcp_configured": config.mcp_servers.iter().filter(|server| server.enabled).count(),
+        "exa_configured": std::env::var("EXA_API_KEY").is_ok() || load_exa_key().ok().flatten().is_some(),
     })))
 }
 
@@ -1042,11 +1076,11 @@ nav button{display:block;width:100%;text-align:left;border:0;background:transpar
 @media(max-width:700px){.shell{grid-template-columns:1fr}.side{height:auto;border-right:0;border-bottom:1px solid var(--line);padding:12px;display:flex;align-items:center;gap:10px}.brand{padding:0 8px}.sidefoot{display:none}nav{display:flex;flex:1}nav button{width:auto}.top{padding:0 18px}.view{padding:20px 16px}}
 .msg pre{background:#0a0f1d;border:1px solid var(--line);padding:12px;overflow:auto;border-radius:6px}.msg code{background:#0a0f1d;padding:2px 4px;border-radius:4px}.msg a{color:var(--accent)}
 </style>
-<style>.view.active{overflow:hidden}.chatlog{overflow-y:scroll!important;overflow-x:hidden;flex:1 1 auto;height:0;min-height:0;overscroll-behavior:contain;scrollbar-gutter:stable}.composer textarea{flex:1;min-height:42px;max-height:180px;resize:vertical;background:transparent;border:0;outline:0;color:var(--text);font:inherit;padding:8px}.field:has(#mcpServers)>label{display:none}.tool-event{font-style:normal;padding-left:4px;color:#7dd3fc}.tool-event:before{content:'↳ ';color:#91a0bd}.session-search{width:100%;box-sizing:border-box;margin-top:12px;background:#0c1426;border:1px solid var(--line);border-radius:7px;color:var(--text);padding:8px;font:inherit}</style>
+<style>.view.active{overflow:hidden}.chatlog{overflow-y:scroll!important;overflow-x:hidden;flex:1 1 auto;height:0;min-height:0;overscroll-behavior:contain;scrollbar-gutter:stable}.composer textarea{flex:1;min-height:42px;max-height:180px;resize:vertical;background:transparent;border:0;outline:0;color:var(--text);font:inherit;padding:8px}.field:has(#mcpServers)>label{display:none}.tool-event{font-style:normal;padding-left:4px;color:#7dd3fc}.tool-event:before{content:'↳ ';color:#91a0bd}.session-search{width:100%;box-sizing:border-box;margin-top:12px;background:#0c1426;border:1px solid var(--line);border-radius:7px;color:var(--text);padding:8px;font:inherit}.diagnostic-output{white-space:pre-wrap;max-height:260px;overflow:auto;color:var(--muted);background:#0a0f1d;border:1px solid var(--line);padding:10px;border-radius:6px;margin-top:10px}</style>
 <div class="shell"><aside class="side"><div class="brand" id="agentBrand">Tails<span>Code</span></div><nav><button id="chatTab" class="active">Chat</button><button id="settingsTab">Settings</button></nav><button id="newChat" class="button">+ New chat</button><button id="exportChat" class="button" title="Export current chat">↓ Export</button><input id="sessionSearch" class="session-search" placeholder="Search chats" autocomplete="off"><div id="sessionList" class="sessionList"></div><div class="sidefoot">Local agent workspace</div></aside>
 <main class="main"><header class="top"><h1 id="title">Chat</h1><div class="pill"><i class="dot"></i><span id="connection">connecting</span></div></header>
 <section id="chatView" class="view active"><div id="log" class="chatlog"></div><form id="chatForm" class="composer"><button id="attach" class="button attach" type="button" title="Attach a file">+</button><input id="file" type="file" hidden><input id="message" autofocus autocomplete="off" placeholder="Ask TailsCode to do something"><button class="button">Send</button></form></section>
-<section id="settingsView" class="view"><div class="settings"><div class="card"><h2>Agent connection</h2><p class="hint">Save the provider and model, then test the connection. Your agent chooses its name during the first bootstrap conversation.</p><div class="field"><label for="provider">Provider</label><select id="provider"><option value="llama-server">llama-server</option><option value="codex-app-server">Codex app-server</option></select></div><div class="field"><label for="baseUrl">llama-server URL</label><input id="baseUrl" placeholder="http://127.0.0.1:8080/v1"></div><div class="field"><label for="model">Model</label><input id="model" list="models" placeholder="gpt-5.6-luna or local model id"><datalist id="models"></datalist></div><div class="field"><label for="security">Security profile</label><select id="security"><option value="standard">Standard</option><option value="hardened">Hardened</option><option value="allow_all">Allow All (rm -rf still goes to trash)</option></select></div><div class="field"><label for="mcpServers">MCP servers (JSON)</label><textarea id="mcpServers" spellcheck="false">[]</textarea></div><div class="actions"><button id="save" class="button" type="button">Save settings</button><button id="test" class="button" type="button">Test connection</button><span id="saved" class="saved"></span></div></div><div class="card"><h2>Runtime</h2><p class="hint">The browser server is running locally. Provider turns, tools, memory, and the trust boundary are handled by the TailsCode process.</p><button id="back" class="button" type="button">Back to chat</button></div></div></section></main></div>
+<section id="settingsView" class="view"><div class="settings"><div class="card"><h2>Agent connection</h2><p class="hint">Save the provider and model, then test the connection. Your agent chooses its name during the first bootstrap conversation.</p><div class="field"><label for="provider">Provider</label><select id="provider"><option value="llama-server">llama-server</option><option value="codex-app-server">Codex app-server</option></select></div><div class="field"><label for="baseUrl">llama-server URL</label><input id="baseUrl" placeholder="http://127.0.0.1:8080/v1"></div><div class="field"><label for="model">Model</label><input id="model" list="models" placeholder="gpt-5.6-luna or local model id"><datalist id="models"></datalist></div><div class="field"><label for="security">Security profile</label><select id="security"><option value="standard">Standard</option><option value="hardened">Hardened</option><option value="allow_all">Allow All (rm -rf still goes to trash)</option></select></div><div class="field"><label for="mcpServers">MCP servers (JSON)</label><textarea id="mcpServers" spellcheck="false">[]</textarea></div><div class="actions"><button id="save" class="button" type="button">Save settings</button><button id="test" class="button" type="button">Test connection</button><span id="saved" class="saved"></span></div></div><div class="card"><h2>Runtime</h2><p class="hint">The browser server is running locally. Provider turns, tools, memory, and the trust boundary are handled by the TailsCode process.</p><button id="back" class="button" type="button">Back to chat</button><button id="diagnostics" class="button" type="button">Run diagnostics</button><pre id="diagnosticOutput" class="diagnostic-output"></pre></div></div></section></main></div>
 <script>
 const $=id=>document.getElementById(id),log=$('log');let input=$('message');let current=null,reasoning=null,busy=false,statusLine=null,configured=false,bootstrapStarted=false,agentDisplay='TailsCode';const sessionId=new URLSearchParams(location.search).get('session');
 document.querySelector('#settingsView .card .hint').textContent='Save the provider and model, then test the connection. Your agent chooses its name during the first bootstrap conversation.';
@@ -1071,6 +1105,7 @@ function show(which){$('chatView').classList.toggle('active',which==='chat');$('
 $('chatTab').onclick=()=>show('chat');$('settingsTab').onclick=()=>show('settings');$('back').onclick=()=>show('chat');
 function loadSessions(){const q=$('sessionSearch').value.trim();fetch('/api/sessions/search?q='+encodeURIComponent(q)).then(r=>r.json()).then(items=>{$('sessionList').replaceChildren(...items.map(s=>{let row=document.createElement('div');row.style.display='flex';row.style.gap='4px';let b=document.createElement('button');b.textContent=s.title||s.id;b.title='Open chat';b.style.flex='1';b.onclick=()=>location.href='?session='+encodeURIComponent(s.id);let rename=document.createElement('button');rename.className='button';rename.textContent='✎';rename.title='Rename chat';rename.onclick=event=>{event.stopPropagation();let title=prompt('Chat name',s.title||'');if(!title)return;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({title:title})}).then(r=>{if(!r.ok)throw Error('rename failed');return r.json()}).then(loadSessions).catch(()=>alert('Could not rename chat'))};let del=document.createElement('button');del.className='button';del.textContent='×';del.title='Delete chat';del.style.padding='4px 9px';del.onclick=event=>{event.stopPropagation();if(!confirm('Move this chat to the system trash?'))return;del.disabled=true;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'DELETE'}).then(r=>{if(!r.ok)throw Error('delete failed');if(sessionId===s.id)location.href='/';else loadSessions()}).catch(()=>{del.disabled=false;alert('Could not delete this chat')})};row.append(b,rename,del);return row}))}).catch(()=>{})} $('sessionSearch').oninput=loadSessions;
 $('newChat').onclick=()=>location.href='/';loadSessions(); $('exportChat').onclick=()=>{if(!sessionId){alert('Send a message before exporting this chat');return}fetch('/api/sessions/'+encodeURIComponent(sessionId)+'/export').then(r=>{if(!r.ok)throw Error('export failed');return r.json()}).then(data=>{let blob=new Blob([data.content],{type:'text/markdown'});let link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=(data.title||sessionId)+'.md';link.click();URL.revokeObjectURL(link.href)}).catch(()=>alert('Could not export chat'))};
+$('diagnostics').onclick=()=>{let out=$('diagnosticOutput');out.textContent='Running diagnostics...';fetch('/api/diagnostics').then(r=>{if(!r.ok)throw Error('diagnostics failed');return r.json()}).then(data=>{out.textContent=JSON.stringify(data,null,2)}).catch(e=>{out.textContent='Diagnostics failed: '+e.message})};
 function loadModels(){fetch('/api/models').then(r=>r.json()).then(items=>{$('models').replaceChildren(...items.map(x=>{let o=document.createElement('option');o.value=x;return o}))}).catch(()=>{})}
 $('provider').onchange=loadModels;loadModels();
 fetch('/api/config').then(r=>r.json()).then(c=>{setAgentDisplay(c.display_name);bootstrapStarted=!!c.bootstrap_started;$('provider').value=c.model.provider;$('baseUrl').value=c.model.base_url;$('model').value=c.model.model;$('security').value=c.security;$('mcpServers').value=JSON.stringify(c.mcp_servers||[],null,2);configured=c.configured&&c.verified;if(!configured){show('settings');status('Finish provider setup, save settings, then test the connection')}else if(ws.readyState===1&&!bootstrapStarted)ws.send('\0BOOTSTRAP')});
