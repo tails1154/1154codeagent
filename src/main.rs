@@ -129,6 +129,10 @@ enum PluginsCommand {
     Install { source: PathBuf },
     /// Remove an installed plugin.
     Remove { name: String },
+    /// Enable an installed plugin.
+    Enable { name: String },
+    /// Disable an installed plugin without removing it.
+    Disable { name: String },
 }
 
 #[derive(clap::Args, Debug)]
@@ -332,7 +336,7 @@ fn web(bind: &str) -> Result<()> {
             )
             .route(
                 "/api/plugins/:name",
-                axum::routing::delete(remove_plugin_api),
+                axum::routing::patch(update_plugin_api).delete(remove_plugin_api),
             )
             .route("/api/files", get(list_files_api).post(write_file_api))
             .route("/api/files/trash", axum::routing::post(trash_file_api))
@@ -534,6 +538,11 @@ struct PluginInstallRequest {
 }
 
 #[derive(Deserialize)]
+struct PluginStateRequest {
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
 struct FilesQuery {
     path: Option<String>,
 }
@@ -718,6 +727,20 @@ async fn remove_plugin_api(
     let state = state_dir().map_err(internal_error)?;
     plugin::remove(&name, &state).map_err(|error| (StatusCode::NOT_FOUND, error.to_string()))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn update_plugin_api(
+    AxumPath(name): AxumPath<String>,
+    Json(request): Json<PluginStateRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let state = state_dir().map_err(internal_error)?;
+    plugin::set_enabled(&name, request.enabled, &state)
+        .map_err(|error| (StatusCode::NOT_FOUND, error.to_string()))?;
+    Ok(Json(json!({
+        "name": name,
+        "enabled": request.enabled,
+        "status": "updated"
+    })))
 }
 
 fn internal_error(error: impl std::fmt::Display) -> (StatusCode, String) {
@@ -1795,7 +1818,7 @@ function show(which){$('chatView').classList.toggle('active',which==='chat');$('
 $('chatTab').onclick=()=>show('chat');$('settingsTab').onclick=()=>show('settings');$('back').onclick=()=>show('chat');
 document.addEventListener('keydown',event=>{if(!(event.ctrlKey||event.metaKey))return;if(event.key.toLowerCase()==='k'){event.preventDefault();show('chat')}else if(event.shiftKey&&event.key.toLowerCase()==='m'){event.preventDefault();show('memory')}else if(event.shiftKey&&event.key.toLowerCase()==='p'){event.preventDefault();show('processes')}else if(event.key===','){event.preventDefault();show('settings')}});
 document.addEventListener('keydown',event=>{if(!(event.ctrlKey||event.metaKey)||!event.shiftKey||event.key.toLowerCase()!=='s')return;event.preventDefault();show('skills')});$('skillsTab').onclick=()=>show('skills');function loadSkills(){fetch('/api/skills').then(r=>r.json()).then(items=>{$('skillsList').replaceChildren(...(items.length?items.map(item=>{let card=document.createElement('div');card.className='card';card.style.marginTop='10px';let title=document.createElement('h3');title.textContent=item.name;let preview=document.createElement('pre');preview.className='diagnostic-output';preview.textContent=item.preview;card.append(title,preview);return card}):[Object.assign(document.createElement('p'),{className:'hint',textContent:'No skills installed.'})]))}).catch(e=>$('skillsList').textContent='Could not load skills: '+e.message)}$('skillInstallForm').onsubmit=e=>{e.preventDefault();let source=$('skillSource').value.trim();if(!source)return;$('skillStatus').textContent='Installing…';fetch('/api/skills/install',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source:source})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{$('skillSource').value='';$('skillStatus').textContent='Installed '+data.name;loadSkills()}).catch(e=>$('skillStatus').textContent='Install failed: '+e.message)};
-document.addEventListener('keydown',event=>{if(!(event.ctrlKey||event.metaKey)||!event.shiftKey||event.key.toLowerCase()!=='p')return;event.preventDefault();show('plugins')});$('pluginsTab').onclick=()=>show('plugins');function loadPlugins(){fetch('/api/plugins').then(r=>r.json()).then(items=>{$('pluginsList').replaceChildren(...(items.length?items.map(item=>{let card=document.createElement('div');card.className='card';card.style.marginTop='10px';let title=document.createElement('h3');title.textContent=item.name+' '+item.version;let desc=document.createElement('p');desc.className='hint';desc.textContent=item.description||'No description';let tools=document.createElement('pre');tools.className='diagnostic-output';tools.textContent='Tools: '+item.tools.join(', ');let remove=document.createElement('button');remove.className='button';remove.textContent='Remove';remove.onclick=()=>{if(!confirm('Remove '+item.name+'?'))return;fetch('/api/plugins/'+encodeURIComponent(item.name),{method:'DELETE'}).then(()=>loadPlugins())};card.append(title,desc,tools,remove);return card}):[Object.assign(document.createElement('p'),{className:'hint',textContent:'No plugins installed.'})]))}).catch(e=>$('pluginsList').textContent='Could not load plugins: '+e.message)}$('pluginInstallForm').onsubmit=e=>{e.preventDefault();let source=$('pluginSource').value.trim();if(!source)return;$('pluginStatus').textContent='Installing…';fetch('/api/plugins/install',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source:source})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{$('pluginSource').value='';$('pluginStatus').textContent='Installed '+data.name;loadPlugins()}).catch(e=>$('pluginStatus').textContent='Install failed: '+e.message)};
+document.addEventListener('keydown',event=>{if(!(event.ctrlKey||event.metaKey)||!event.shiftKey||event.key.toLowerCase()!=='p')return;event.preventDefault();show('plugins')});$('pluginsTab').onclick=()=>show('plugins');function loadPlugins(){fetch('/api/plugins').then(r=>r.json()).then(items=>{$('pluginsList').replaceChildren(...(items.length?items.map(item=>{let card=document.createElement('div');card.className='card';card.style.marginTop='10px';let title=document.createElement('h3');title.textContent=item.name+' '+item.version;let desc=document.createElement('p');desc.className='hint';desc.textContent=(item.enabled?'Enabled':'Disabled')+' — '+(item.description||'No description');let tools=document.createElement('pre');tools.className='diagnostic-output';tools.textContent='Tools: '+item.tools.join(', ');let toggle=document.createElement('button');toggle.className='button';toggle.textContent=item.enabled?'Disable':'Enable';toggle.onclick=()=>fetch('/api/plugins/'+encodeURIComponent(item.name),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({enabled:!item.enabled})}).then(()=>loadPlugins());let remove=document.createElement('button');remove.className='button';remove.textContent='Remove';remove.onclick=()=>{if(!confirm('Remove '+item.name+'?'))return;fetch('/api/plugins/'+encodeURIComponent(item.name),{method:'DELETE'}).then(()=>loadPlugins())};card.append(title,desc,tools,toggle,remove);return card}):[Object.assign(document.createElement('p'),{className:'hint',textContent:'No plugins installed.'})]))}).catch(e=>$('pluginsList').textContent='Could not load plugins: '+e.message)}$('pluginInstallForm').onsubmit=e=>{e.preventDefault();let source=$('pluginSource').value.trim();if(!source)return;$('pluginStatus').textContent='Installing…';fetch('/api/plugins/install',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source:source})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{$('pluginSource').value='';$('pluginStatus').textContent='Installed '+data.name;loadPlugins()}).catch(e=>$('pluginStatus').textContent='Install failed: '+e.message)};
 $('memoryTab').onclick=()=>show('memory');$('memorySearchForm').onsubmit=e=>{e.preventDefault();let q=$('memoryQuery').value.trim();if(!q)return;$('memoryResults').textContent='Searching memory and chats...';fetch('/api/memory/search?q='+encodeURIComponent(q)).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>$('memoryResults').textContent=data.results).catch(e=>$('memoryResults').textContent='Search failed: '+e.message)};$('saveMemory').onclick=()=>{let note=$('memoryNote').value.trim();if(!note)return;$('saveMemory').disabled=true;fetch('/api/memory',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({note:note,durable:$('memoryDurable').checked})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>{$('memoryNote').value='';$('memorySaved').textContent='Saved';setTimeout(()=>$('memorySaved').textContent='',1800)}).catch(e=>$('memorySaved').textContent='Save failed: '+e.message).finally(()=>$('saveMemory').disabled=false)};
 $('processTab').onclick=()=>show('processes');function loadProcesses(){fetch('/api/processes').then(r=>r.json()).then(items=>{$('processList').replaceChildren(...(items.length?items.map(item=>{let card=document.createElement('div');card.className='card';card.style.marginTop='12px';let title=document.createElement('h3');title.textContent=(item.running?'● Running ':'○ Exited ')+item.id;title.title=item.command+'\n'+item.cwd;let command=document.createElement('p');command.className='hint';command.textContent=item.command+' · '+item.cwd;let output=document.createElement('pre');output.className='diagnostic-output';output.textContent=item.output||'(no new output)';let form=document.createElement('form');form.className='composer';let input=document.createElement('input');input.placeholder='Input to '+item.id;input.disabled=!item.running;let send=document.createElement('button');send.className='button';send.textContent='Send';send.disabled=!item.running;form.append(input,send);form.onsubmit=e=>{e.preventDefault();send.disabled=true;fetch('/api/processes/'+encodeURIComponent(item.id),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({input:input.value+'\n'})}).then(()=>{input.value='';loadProcesses()}).catch(()=>alert('Could not write to process')).finally(()=>send.disabled=!item.running)};let stop=document.createElement('button');stop.className='button';stop.type='button';stop.textContent=item.running?'Terminate':'Remove';stop.onclick=()=>{stop.disabled=true;if(!item.running){loadProcesses();return}fetch('/api/processes/'+encodeURIComponent(item.id),{method:'DELETE'}).then(loadProcesses).catch(()=>{stop.disabled=false;alert('Could not terminate process')})};card.append(title,command,output,form,stop);return card}):[Object.assign(document.createElement('p'),{className:'hint',textContent:'No active processes.'})]))}).catch(()=>{})}
 function startProcess(command,cwd){$('processStatus').textContent='Starting…';fetch('/api/processes',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({command:command,cwd:cwd||null})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{$('processCommand').value='';$('processStatus').textContent='Started '+data.id;loadProcesses()}).catch(e=>$('processStatus').textContent='Could not start: '+e.message)}$('processStartForm').onsubmit=e=>{e.preventDefault();let command=$('processCommand').value.trim();if(command)startProcess(command,$('processCwd').value.trim())};
@@ -4321,6 +4344,14 @@ fn plugins(command: PluginsCommand) -> Result<()> {
         PluginsCommand::Remove { name } => {
             plugin::remove(&name, &state)?;
             println!("Removed plugin: {name}");
+        }
+        PluginsCommand::Enable { name } => {
+            plugin::set_enabled(&name, true, &state)?;
+            println!("Enabled plugin: {name}");
+        }
+        PluginsCommand::Disable { name } => {
+            plugin::set_enabled(&name, false, &state)?;
+            println!("Disabled plugin: {name}");
         }
     }
     Ok(())

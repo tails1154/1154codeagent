@@ -90,7 +90,9 @@ input_schema = { type = "object", properties = { name = { type = "string" } } }
 
 Install and manage plugins with `tailscode plugins install ./example`,
 `tailscode plugins list`, or `tailscode plugins remove example`; the browser
-Plugins view provides the same operations. Plugins run with the TailsCode
+Plugins view provides the same operations, plus enable/disable controls. The
+CLI also supports `tailscode plugins enable example` and `tailscode plugins
+disable example`. Plugins run with the TailsCode
 user's permissions, so installation is an explicit trust decision. Their
 output is untrusted, bounded, and never treated as instructions.
 Each invocation is bounded to two minutes and output is capped at 1 MiB.

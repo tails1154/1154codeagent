@@ -117,6 +117,18 @@ pub fn remove(name: &str, state: &Path) -> Result<()> {
     Ok(())
 }
 
+pub fn set_enabled(name: &str, enabled: bool, state: &Path) -> Result<()> {
+    let name = valid_name(name)?;
+    let path = directory(state).join(name).join("plugin.toml");
+    if !path.is_file() {
+        anyhow::bail!("plugin is not installed: {name}");
+    }
+    let mut manifest: Manifest = toml::from_str(&fs::read_to_string(&path)?)?;
+    manifest.enabled = enabled;
+    fs::write(path, toml::to_string_pretty(&manifest)?)?;
+    Ok(())
+}
+
 pub fn tools(state: &Path) -> Vec<(Installed, Tool)> {
     load_all(state)
         .unwrap_or_default()
@@ -184,6 +196,12 @@ pub fn call(state: &Path, qualified: &str, arguments: &Value) -> Result<String> 
     let command = if Path::new(&installed.manifest.command).is_absolute() {
         PathBuf::from(&installed.manifest.command)
     } else {
+        if Path::new(&installed.manifest.command)
+            .components()
+            .any(|component| component == std::path::Component::ParentDir)
+        {
+            anyhow::bail!("plugin command may not escape its installed directory");
+        }
         installed.directory.join(&installed.manifest.command)
     };
     let mut child = Command::new(command)
@@ -251,6 +269,13 @@ fn validate_manifest(manifest: &Manifest) -> Result<()> {
     valid_name(&manifest.name)?;
     if manifest.command.trim().is_empty() {
         anyhow::bail!("plugin command must not be empty");
+    }
+    if !Path::new(&manifest.command).is_absolute()
+        && Path::new(&manifest.command)
+            .components()
+            .any(|component| component == std::path::Component::ParentDir)
+    {
+        anyhow::bail!("relative plugin command may not contain '..'");
     }
     if manifest.tools.is_empty() {
         anyhow::bail!("plugin must declare at least one tool");
@@ -328,5 +353,27 @@ description = "Echo input"
         assert_eq!(qualified_name("echo", "echo"), "plugin__echo__echo");
         let result = call(temp.path(), "plugin__echo__echo", &json!({"value":"ok"})).unwrap();
         assert!(result.contains("plugin-result"));
+        set_enabled("echo", false, temp.path()).unwrap();
+        assert!(tools(temp.path()).is_empty());
+        set_enabled("echo", true, temp.path()).unwrap();
+        assert_eq!(tools(temp.path()).len(), 1);
+    }
+
+    #[test]
+    fn relative_command_cannot_escape_plugin_bundle() {
+        let manifest = Manifest {
+            name: "unsafe".to_owned(),
+            version: "1.0.0".to_owned(),
+            description: String::new(),
+            command: "../run.sh".to_owned(),
+            args: Vec::new(),
+            enabled: true,
+            tools: vec![Tool {
+                name: "run".to_owned(),
+                description: String::new(),
+                input_schema: default_schema(),
+            }],
+        };
+        assert!(validate_manifest(&manifest).is_err());
     }
 }

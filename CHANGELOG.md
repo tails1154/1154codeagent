@@ -13,6 +13,8 @@
   tools, CLI/API install/list/remove operations, browser management, and
   automatic tool registration for llama-server and Codex app-server. Plugin
   calls have a two-minute timeout and a 1 MiB output cap.
+- Plugins can now be enabled or disabled without uninstalling them; relative
+  plugin commands are also prevented from escaping their installed bundle.
 - Browser chat with WebSocket streaming, Markdown rendering, reasoning and
   tool activity, loaders, multiline input, file uploads, and agent-name labels.
 - Interrupted WebSocket turns are checkpointed into the current session instead
