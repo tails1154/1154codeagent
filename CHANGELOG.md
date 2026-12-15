@@ -70,6 +70,8 @@
 - MCP server testing from Settings with tool-discovery feedback before saving.
 - Bounded browser WebSocket reconnects and keyboard navigation shortcuts.
 - Browser Skills view with manifest previews and non-overwriting local installs.
+- Skills now support staged update and trash-backed removal through the CLI and
+  browser view.
 - Read-only workspace Files view with bounded previews and workspace path
   enforcement.
 - Dedicated browser file write and trash actions, still guarded by the

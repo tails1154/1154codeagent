@@ -145,8 +145,9 @@ bounded retries. Keyboard shortcuts include `Ctrl/Cmd-K` for Chat,
 External HTTP calls use a 10-second connection limit and a 15-minute overall
 request limit, preventing dead endpoints from holding an agent turn forever.
 
-The Skills view lists installed skill manifests and can install a local skill
-directory when it contains `SKILL.md`; existing skills are never overwritten.
+The Skills view lists installed skill manifests and can install, update, or move
+a local skill directory to the operating-system trash. Skill sources must
+contain `SKILL.md`; updates are staged before replacing the installed bundle.
 The Files view provides symlink-aware workspace navigation, bounded previews,
 in-browser editing, downloads, and trash actions through dedicated file APIs.
 File saves use revision checks and reject stale edits instead of silently
@@ -169,6 +170,8 @@ tailscode doctor
 tailscode doctor --json
 tailscode skills list
 tailscode skills install PATH_TO_SKILL
+tailscode skills update PATH_TO_SKILL
+tailscode skills remove SKILL_NAME
 tailscode memory "note to remember"
 tailscode shell "command"
 tailscode trash PATH...

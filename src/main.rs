@@ -124,6 +124,10 @@ enum SkillsCommand {
     List,
     /// Install a skill directory containing SKILL.md.
     Install { source: PathBuf },
+    /// Atomically replace an installed skill from a local directory.
+    Update { source: PathBuf },
+    /// Move an installed skill to the operating-system trash.
+    Remove { name: String },
 }
 
 #[derive(Subcommand, Debug)]
@@ -326,6 +330,11 @@ fn web_router(config: Arc<RwLock<Config>>) -> Router {
         .route(
             "/api/skills/install",
             axum::routing::post(install_skill_api),
+        )
+        .route("/api/skills/update", axum::routing::post(update_skill_api))
+        .route(
+            "/api/skills/{name}",
+            axum::routing::delete(remove_skill_api),
         )
         .route("/api/plugins", get(list_plugins_api))
         .route(
@@ -730,41 +739,42 @@ async fn install_skill_api(
     Json(request): Json<SkillInstallRequest>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let source = PathBuf::from(request.source.trim());
-    let manifest = source.join("SKILL.md");
-    if !manifest.is_file() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "skill source must contain SKILL.md".to_owned(),
-        ));
-    }
-    let name = source
-        .file_name()
-        .and_then(|value| value.to_str())
-        .filter(|value| {
-            !value.is_empty()
-                && value.chars().all(|character| {
-                    character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
-                })
-        })
-        .ok_or((
-            StatusCode::BAD_REQUEST,
-            "invalid skill directory name".to_owned(),
-        ))?;
     let directory = state_dir()
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
         .join("skills");
     fs::create_dir_all(&directory)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    let destination = directory.join(name);
-    if destination.exists() {
-        return Err((
-            StatusCode::CONFLICT,
-            "skill is already installed".to_owned(),
-        ));
-    }
-    copy_directory(&source, &destination)
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let name = install_skill_bundle(&source, &directory, false)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
     Ok(Json(json!({"name": name, "status": "installed"})))
+}
+
+async fn update_skill_api(
+    Json(request): Json<SkillInstallRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let directory = state_dir()
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .join("skills");
+    fs::create_dir_all(&directory)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let name = install_skill_bundle(Path::new(request.source.trim()), &directory, true)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    Ok(Json(json!({"name": name, "status": "updated"})))
+}
+
+async fn remove_skill_api(
+    AxumPath(name): AxumPath<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let directory = state_dir()
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .join("skills");
+    let path = skill_path(&directory, &name)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    if !path.is_dir() {
+        return Err((StatusCode::NOT_FOUND, "skill is not installed".to_owned()));
+    }
+    trash_path(&path).map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    Ok(Json(json!({"name": name, "status": "removed"})))
 }
 
 async fn list_plugins_api() -> Result<Json<Vec<serde_json::Value>>, (StatusCode, String)> {
@@ -1943,6 +1953,7 @@ fetch('/api/config').then(r=>r.json()).then(c=>renderMcp(c.mcp_servers||[]));$('
 const pluginTestObserver=new MutationObserver(()=>{$('pluginsList')?.querySelectorAll('.card').forEach(card=>{if(card.dataset.testReady)return;card.dataset.testReady='1';let test=document.createElement('button');test.className='button';test.textContent='Test tool';test.onclick=()=>{let name=(card.querySelector('h3')?.textContent||'').split(' ')[0];let tool=prompt('Tool name (declared by '+name+')');if(!tool)return;let raw=prompt('JSON arguments','{}')||'{}';let args;try{args=JSON.parse(raw)}catch(error){alert('Invalid JSON: '+error.message);return}test.disabled=true;test.textContent='Testing…';fetch('/api/plugins/test',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:name,tool:tool,arguments:args})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{test.textContent='Result (untrusted)';alert(data.output||'(empty plugin output)')}).catch(error=>{test.textContent='Test failed';test.title=error.message}).finally(()=>{test.disabled=false;setTimeout(()=>test.textContent='Test tool',2200)})};card.append(test)})});pluginTestObserver.observe($('pluginsList'),{childList:true,subtree:true});
 const pluginAuditCard=document.createElement('div');pluginAuditCard.className='card';pluginAuditCard.innerHTML='<h2>Execution audit</h2><p class="hint">Recent plugin metadata only; arguments and output contents are never stored.</p><button id="pluginAuditRefresh" class="button" type="button">Refresh audit</button><pre id="pluginAuditOutput" class="diagnostic-output">No audit entries loaded.</pre>';pluginsView.querySelector('.settings').append(pluginAuditCard);$('pluginAuditRefresh').onclick=()=>{let output=$('pluginAuditOutput');output.textContent='Loading…';fetch('/api/plugins/logs').then(r=>{if(!r.ok)throw Error('audit request failed');return r.json()}).then(entries=>{output.textContent=entries.length?JSON.stringify(entries,null,2):'No plugin executions recorded.'}).catch(error=>output.textContent='Could not load audit: '+error.message)};
 const pluginUpdateObserver=new MutationObserver(()=>{$('pluginsList')?.querySelectorAll('.card').forEach(card=>{if(card.dataset.updateReady)return;card.dataset.updateReady='1';let update=document.createElement('button');update.className='button';update.textContent='Update';update.title='Replace this plugin with a newer local plugin directory';update.onclick=()=>{let name=(card.querySelector('h3')?.textContent||'').split(' ')[0];let source=prompt('Path to the updated plugin directory for '+name);if(!source)return;update.disabled=true;update.textContent='Updating…';fetch('/api/plugins/update',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source:source})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>loadPlugins()).catch(error=>{update.textContent='Update failed';update.title=error.message;setTimeout(()=>{update.textContent='Update';update.title='Replace this plugin with a newer local plugin directory'},2400)}).finally(()=>{update.disabled=false})};card.append(update)})});pluginUpdateObserver.observe($('pluginsList'),{childList:true,subtree:true});
+const skillLifecycleObserver=new MutationObserver(()=>{$('skillsList')?.querySelectorAll('.card').forEach(card=>{if(card.dataset.lifecycleReady)return;card.dataset.lifecycleReady='1';let name=(card.querySelector('h3')?.textContent||'').trim();if(!name)return;let update=document.createElement('button');update.className='button';update.textContent='Update';update.title='Replace this skill with a newer local directory';update.onclick=()=>{let source=prompt('Path to the updated skill directory for '+name);if(!source)return;update.disabled=true;update.textContent='Updating…';fetch('/api/skills/update',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source:source})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>loadSkills()).catch(error=>{update.textContent='Update failed';update.title=error.message}).finally(()=>{update.disabled=false})};let remove=document.createElement('button');remove.className='button';remove.textContent='Remove';remove.onclick=()=>{if(!confirm('Move skill '+name+' to the system trash?'))return;remove.disabled=true;fetch('/api/skills/'+encodeURIComponent(name),{method:'DELETE'}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>loadSkills()).catch(error=>{remove.disabled=false;remove.title=error.message})};card.append(update,remove)})});skillLifecycleObserver.observe($('skillsList'),{childList:true,subtree:true});
 </script>"##;
 
 fn request_model_stream<F>(
@@ -2641,6 +2652,33 @@ mod approval_tests {
         assert_eq!(
             fs::read_to_string(workspace.path().join(".bootstrap-complete")).unwrap(),
             "completed\n"
+        );
+    }
+
+    #[test]
+    fn skill_update_replaces_the_bundle_without_partial_files() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("demo-skill");
+        let installed = root.path().join("skills");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("SKILL.md"), "version one").unwrap();
+
+        install_skill_bundle(&source, &installed, false).unwrap();
+        fs::write(source.join("SKILL.md"), "version two").unwrap();
+        install_skill_bundle(&source, &installed, true).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(installed.join("demo-skill/SKILL.md")).unwrap(),
+            "version two"
+        );
+        assert!(
+            !fs::read_dir(&installed)
+                .unwrap()
+                .filter_map(std::result::Result::ok)
+                .any(|entry| entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".demo-skill.install-"))
         );
     }
 
@@ -4539,16 +4577,20 @@ fn skills(command: SkillsCommand) -> Result<()> {
             }
         }
         SkillsCommand::Install { source } => {
-            let manifest = source.join("SKILL.md");
-            if !manifest.is_file() {
-                anyhow::bail!("skill source must contain SKILL.md: {}", source.display());
+            let name = install_skill_bundle(&source, &directory, false)?;
+            println!("Installed skill: {}", directory.join(name).display());
+        }
+        SkillsCommand::Update { source } => {
+            let name = install_skill_bundle(&source, &directory, true)?;
+            println!("Updated skill: {name}");
+        }
+        SkillsCommand::Remove { name } => {
+            let path = skill_path(&directory, &name)?;
+            if !path.is_dir() {
+                anyhow::bail!("skill is not installed: {name}");
             }
-            let name = source
-                .file_name()
-                .context("skill source has no directory name")?;
-            let destination = directory.join(name);
-            copy_directory(&source, &destination)?;
-            println!("Installed skill: {}", destination.display());
+            trash_path(&path)?;
+            println!("Moved skill to trash: {name}");
         }
     }
     Ok(())
@@ -4637,6 +4679,87 @@ fn copy_directory(source: &Path, destination: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn skill_path(directory: &Path, name: &str) -> Result<PathBuf> {
+    if name.is_empty()
+        || !name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+        })
+        || name == "."
+        || name == ".."
+    {
+        anyhow::bail!("invalid skill name");
+    }
+    Ok(directory.join(name))
+}
+
+fn skill_name(source: &Path) -> Result<String> {
+    if !source.join("SKILL.md").is_file() {
+        anyhow::bail!("skill source must contain SKILL.md");
+    }
+    source
+        .file_name()
+        .and_then(|value| value.to_str())
+        .map(ToOwned::to_owned)
+        .context("skill source has no directory name")
+        .and_then(|name| {
+            skill_path(Path::new("."), &name)?;
+            Ok(name)
+        })
+}
+
+fn trash_path(path: &Path) -> Result<()> {
+    let status = std::process::Command::new("gio")
+        .arg("trash")
+        .arg(path)
+        .status()
+        .with_context(|| format!("moving {} to the operating-system trash", path.display()))?;
+    if !status.success() {
+        anyhow::bail!(
+            "gio could not move {} to the operating-system trash",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+fn install_skill_bundle(source: &Path, directory: &Path, replace: bool) -> Result<String> {
+    let name = skill_name(source)?;
+    let destination = skill_path(directory, &name)?;
+    if destination.exists() && !replace {
+        anyhow::bail!("skill is already installed");
+    }
+    fs::create_dir_all(directory)?;
+    let temporary = directory.join(format!(".{name}.install-{}", std::process::id()));
+    if temporary.exists() {
+        fs::remove_dir_all(&temporary)?;
+    }
+    copy_directory(source, &temporary)?;
+    if !replace {
+        return fs::rename(&temporary, &destination)
+            .with_context(|| format!("installing skill {name}"))
+            .map(|_| name);
+    }
+
+    let backup = directory.parent().unwrap_or(directory).join(format!(
+        ".tailscode-skill-backup-{name}-{}",
+        std::process::id()
+    ));
+    if backup.exists() {
+        fs::remove_dir_all(&backup)?;
+    }
+    fs::rename(&destination, &backup)
+        .with_context(|| format!("staging the existing skill {name}"))?;
+    if let Err(error) = fs::rename(&temporary, &destination) {
+        let _ = fs::rename(&backup, &destination);
+        let _ = fs::remove_dir_all(&temporary);
+        return Err(error).with_context(|| format!("installing updated skill {name}"));
+    }
+    if let Err(error) = trash_path(&backup) {
+        eprintln!("updated skill {name}, but could not trash the previous copy: {error:#}");
+    }
+    Ok(name)
 }
 
 fn prompt(label: &str, default: &str) -> String {
