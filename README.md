@@ -104,6 +104,7 @@ tailscode chat [--tui]
 tailscode web --bind 127.0.0.1:8787
 tailscode run "task description"
 tailscode doctor
+tailscode doctor --json
 tailscode skills list
 tailscode skills install PATH_TO_SKILL
 tailscode memory "note to remember"

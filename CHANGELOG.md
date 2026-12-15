@@ -28,6 +28,7 @@
 - File editor optimistic revision checks to prevent stale browser edits from
   overwriting newer changes.
 - Live Capabilities view showing the actual registered tool and feature surface.
+- `tailscode doctor --json` for redacted machine-readable diagnostics.
 - Workspace bootstrap files, identity handling, skills installation, update
   and uninstall commands, GitHub templates, CI, and project documentation.
 

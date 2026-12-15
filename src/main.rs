@@ -63,7 +63,11 @@ enum Command {
     /// Initialize the Tailscode state directory and an agent workspace.
     Setup(SetupArgs),
     /// Print the active configuration and workspace paths.
-    Doctor,
+    Doctor {
+        /// Emit machine-readable redacted JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Send one turn to the configured model.
     Chat {
         message: Option<String>,
@@ -218,7 +222,7 @@ enum ProviderKind {
 fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Setup(args) => setup(args),
-        Command::Doctor => doctor(),
+        Command::Doctor { json } => doctor(json),
         Command::Chat { message, tui } => chat(message.as_deref(), tui),
         Command::Web { bind } => web(&bind),
         Command::Run { task } => run_agent(&task),
@@ -3845,12 +3849,30 @@ fn verify_provider(config: &Config) -> Result<()> {
     Ok(())
 }
 
-fn doctor() -> Result<()> {
+fn doctor(json_output: bool) -> Result<()> {
     let state = state_dir()?;
     let path = state.join("config.toml");
     let contents =
         fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
     let config: Config = toml::from_str(&contents).context("parsing config.toml")?;
+    if json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "agent": config.agent_name,
+                "workspace": config.workspace,
+                "provider": format!("{:?}", config.model.provider),
+                "endpoint": config.model.base_url,
+                "model": config.model.model,
+                "security": format!("{:?}", config.security),
+                "configured": config.configured,
+                "verified": config.verified,
+                "bootstrap_started": config.bootstrap_started,
+                "mcp_servers": config.mcp_servers.iter().filter(|server| server.enabled).count(),
+            }))?
+        );
+        return Ok(());
+    }
     println!("agent:     {}", config.agent_name);
     println!("workspace: {}", config.workspace.display());
     println!("provider:  {:?}", config.model.provider);
