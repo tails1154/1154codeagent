@@ -29,6 +29,8 @@
   entries.
 - `tailscode update --local` now restarts the installed user web service after
   a successful binary update.
+- Local binary updates now stage and atomically swap the executable, avoiding a
+  partially written target if copying is interrupted.
 - Browser chat with WebSocket streaming, Markdown rendering, reasoning and
   tool activity, loaders, multiline input, file uploads, and agent-name labels.
 - Interrupted WebSocket turns are checkpointed into the current session instead

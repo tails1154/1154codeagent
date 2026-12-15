@@ -2759,6 +2759,24 @@ mod approval_tests {
         assert!(!session.pinned);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn local_binary_replacement_swaps_the_target_atomically() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source");
+        let target = directory.path().join("tailscode");
+        fs::write(&source, b"new binary").unwrap();
+        fs::write(&target, b"old binary").unwrap();
+        replace_binary_atomically(&source, &target).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new binary");
+        assert!(
+            !directory
+                .path()
+                .join(format!(".tailscode-update-{}", std::process::id()))
+                .exists()
+        );
+    }
+
     #[test]
     fn shell_command_timeout_returns_captured_output() {
         let directory = tempfile::tempdir().unwrap();
@@ -4200,15 +4218,34 @@ fn update_binary(local: bool) -> Result<()> {
         restart_user_service()?;
         return Ok(());
     }
-    fs::copy(&source, &target)
-        .with_context(|| format!("copying {} to {}", source.display(), target.display()))?;
+    replace_binary_atomically(&source, &target)?;
+    println!("Updated {} from {}", target.display(), source.display());
+    restart_user_service()?;
+    Ok(())
+}
+
+fn replace_binary_atomically(source: &Path, target: &Path) -> Result<()> {
+    let parent = target
+        .parent()
+        .context("installed binary target has no parent directory")?;
+    fs::create_dir_all(parent)?;
+    let temporary = parent.join(format!(
+        ".{}.update-{}",
+        target.file_name().unwrap_or_default().to_string_lossy(),
+        std::process::id()
+    ));
+    let _ = fs::remove_file(&temporary);
+    fs::copy(source, &temporary)
+        .with_context(|| format!("copying {} to {}", source.display(), temporary.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o755))?;
+        fs::set_permissions(&temporary, fs::Permissions::from_mode(0o755))?;
     }
-    println!("Updated {} from {}", target.display(), source.display());
-    restart_user_service()?;
+    if let Err(error) = fs::rename(&temporary, target) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error).with_context(|| format!("installing {}", target.display()));
+    }
     Ok(())
 }
 
