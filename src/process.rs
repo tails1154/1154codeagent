@@ -13,10 +13,20 @@ pub struct ProcessManager {
     sessions: HashMap<String, ProcessSession>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessDetails {
+    pub id: String,
+    pub command: String,
+    pub cwd: String,
+    pub running: bool,
+}
+
 struct ProcessSession {
     child: Child,
     stdin: ChildStdin,
     output: Receiver<String>,
+    command: String,
+    cwd: String,
 }
 
 impl ProcessManager {
@@ -52,6 +62,8 @@ impl ProcessManager {
                 child,
                 stdin,
                 output: receiver,
+                command: command.to_owned(),
+                cwd: cwd.display().to_string(),
             },
         );
         Ok(id)
@@ -78,13 +90,19 @@ impl ProcessManager {
         session.output.try_iter().collect()
     }
 
-    pub fn snapshots(&mut self) -> Vec<(String, String)> {
+    pub fn details(&mut self) -> Vec<ProcessDetails> {
         let mut ids: Vec<_> = self.sessions.keys().cloned().collect();
         ids.sort();
         ids.into_iter()
-            .map(|id| {
-                let output = self.poll(&id);
-                (id, output)
+            .filter_map(|id| {
+                let session = self.sessions.get_mut(&id)?;
+                let running = session.child.try_wait().ok().flatten().is_none();
+                Some(ProcessDetails {
+                    id,
+                    command: session.command.clone(),
+                    cwd: session.cwd.clone(),
+                    running,
+                })
             })
             .collect()
     }
@@ -141,12 +159,12 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(25));
         let output = format!("{output}{}", manager.poll(&id));
         assert!(output.contains("received:hello"), "output was: {output}");
-        assert!(
-            manager
-                .snapshots()
-                .iter()
-                .any(|(session, _)| session == &id)
-        );
+        let details = manager.details();
+        assert_eq!(details[0].id, id);
+        assert!(details[0].command.contains("read line"));
+        assert_eq!(details[0].cwd, directory.path().display().to_string());
+        assert!(!details[0].running);
+        assert!(manager.details().iter().any(|detail| detail.id == id));
         assert!(manager.terminate(&id).unwrap().contains(&id));
         assert_eq!(manager.len(), 0);
     }

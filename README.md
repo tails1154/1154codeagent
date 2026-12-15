@@ -77,7 +77,8 @@ lists, searches, renames, pins, exports Markdown/JSON, imports JSON, and can
 move individual chats to the operating-system trash. Its Memory view searches
 chats and Markdown memory and saves durable notes. Its Processes view lists
 interactive agent processes, can start policy-checked commands, accepts stdin,
-and can terminate them.
+and can terminate them. Each process card shows its command, working directory,
+and live/exited state.
 
 The local server exposes `/api/health`, `/api/capabilities`, redacted
 `/api/diagnostics`, `/api/memory/*`, and `/api/processes*` endpoints for local
