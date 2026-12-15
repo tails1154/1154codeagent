@@ -884,15 +884,12 @@ fn state_dir() -> Result<PathBuf> {
 fn setup(args: SetupArgs) -> Result<()> {
     let state = state_dir()?;
     let interactive = io::stdin().is_terminal();
-    if interactive && args.name.is_none() {
+    if interactive {
         println!(
-            "Welcome to TailsCode setup. I’ll guide you through the first agent configuration.\n"
+            "Welcome to TailsCode. I’ll configure the AI connection, then your agent will take over.\n"
         );
     }
-    let name = match args.name {
-        Some(name) if !name.trim().is_empty() => name,
-        _ => prompt("Agent name", "tailscode"),
-    };
+    let name = args.name.unwrap_or_else(|| "tailscode".to_owned());
     let provider = args.provider.unwrap_or_else(|| {
         if interactive {
             prompt_provider()
