@@ -349,6 +349,7 @@ fn web_router(config: Arc<RwLock<Config>>) -> Router {
             "/api/plugins/install",
             axum::routing::post(install_plugin_api),
         )
+        .route("/api/plugins/init", axum::routing::post(init_plugin_api))
         .route(
             "/api/plugins/update",
             axum::routing::post(update_plugin_bundle_api),
@@ -621,6 +622,18 @@ struct PluginInstallRequest {
 }
 
 #[derive(Deserialize)]
+struct PluginInitRequest {
+    name: String,
+    output: String,
+    #[serde(default = "default_plugin_description")]
+    description: String,
+}
+
+fn default_plugin_description() -> String {
+    "Local TailsCode plugin".to_owned()
+}
+
+#[derive(Deserialize)]
 struct PluginStateRequest {
     enabled: bool,
 }
@@ -811,6 +824,22 @@ async fn install_plugin_api(
     let name = plugin::install(Path::new(request.source.trim()), &state)
         .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
     Ok(Json(json!({"name": name, "status": "installed"})))
+}
+
+async fn init_plugin_api(
+    Json(request): Json<PluginInitRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let bundle = plugin::init(
+        Path::new(request.output.trim()),
+        request.name.trim(),
+        request.description.trim(),
+    )
+    .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    Ok(Json(json!({
+        "name": request.name.trim(),
+        "path": bundle,
+        "status": "created"
+    })))
 }
 
 async fn update_plugin_bundle_api(
@@ -1962,6 +1991,7 @@ const pluginTestObserver=new MutationObserver(()=>{$('pluginsList')?.querySelect
 const pluginAuditCard=document.createElement('div');pluginAuditCard.className='card';pluginAuditCard.innerHTML='<h2>Execution audit</h2><p class="hint">Recent plugin metadata only; arguments and output contents are never stored.</p><button id="pluginAuditRefresh" class="button" type="button">Refresh audit</button><pre id="pluginAuditOutput" class="diagnostic-output">No audit entries loaded.</pre>';pluginsView.querySelector('.settings').append(pluginAuditCard);$('pluginAuditRefresh').onclick=()=>{let output=$('pluginAuditOutput');output.textContent='Loading…';fetch('/api/plugins/logs').then(r=>{if(!r.ok)throw Error('audit request failed');return r.json()}).then(entries=>{output.textContent=entries.length?JSON.stringify(entries,null,2):'No plugin executions recorded.'}).catch(error=>output.textContent='Could not load audit: '+error.message)};
 const pluginUpdateObserver=new MutationObserver(()=>{$('pluginsList')?.querySelectorAll('.card').forEach(card=>{if(card.dataset.updateReady)return;card.dataset.updateReady='1';let update=document.createElement('button');update.className='button';update.textContent='Update';update.title='Replace this plugin with a newer local plugin directory';update.onclick=()=>{let name=(card.querySelector('h3')?.textContent||'').split(' ')[0];let source=prompt('Path to the updated plugin directory for '+name);if(!source)return;update.disabled=true;update.textContent='Updating…';fetch('/api/plugins/update',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source:source})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>loadPlugins()).catch(error=>{update.textContent='Update failed';update.title=error.message;setTimeout(()=>{update.textContent='Update';update.title='Replace this plugin with a newer local plugin directory'},2400)}).finally(()=>{update.disabled=false})};card.append(update)})});pluginUpdateObserver.observe($('pluginsList'),{childList:true,subtree:true});
 const skillLifecycleObserver=new MutationObserver(()=>{$('skillsList')?.querySelectorAll('.card').forEach(card=>{if(card.dataset.lifecycleReady)return;card.dataset.lifecycleReady='1';let name=(card.querySelector('h3')?.textContent||'').trim();if(!name)return;let update=document.createElement('button');update.className='button';update.textContent='Update';update.title='Replace this skill with a newer local directory';update.onclick=()=>{let source=prompt('Path to the updated skill directory for '+name);if(!source)return;update.disabled=true;update.textContent='Updating…';fetch('/api/skills/update',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source:source})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>loadSkills()).catch(error=>{update.textContent='Update failed';update.title=error.message}).finally(()=>{update.disabled=false})};let remove=document.createElement('button');remove.className='button';remove.textContent='Remove';remove.onclick=()=>{if(!confirm('Move skill '+name+' to the system trash?'))return;remove.disabled=true;fetch('/api/skills/'+encodeURIComponent(name),{method:'DELETE'}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>loadSkills()).catch(error=>{remove.disabled=false;remove.title=error.message})};card.append(update,remove)})});skillLifecycleObserver.observe($('skillsList'),{childList:true,subtree:true});
+const pluginInitCard=document.createElement('div');pluginInitCard.className='card';pluginInitCard.innerHTML='<h2>Create starter plugin</h2><p class="hint">Generate a non-overwriting plugin bundle with a manifest and executable JSON-line example.</p><form id="pluginInitForm" class="composer"><input id="pluginInitName" placeholder="plugin-name" required><input id="pluginInitOutput" placeholder="parent directory (for example /tmp)" required><input id="pluginInitDescription" placeholder="Description"><button class="button">Create</button></form><p id="pluginInitStatus" class="saved"></p>';pluginsView.querySelector('.settings').append(pluginInitCard);$('pluginInitForm').onsubmit=e=>{e.preventDefault();let status=$('pluginInitStatus');status.textContent='Creating…';fetch('/api/plugins/init',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:$('pluginInitName').value.trim(),output:$('pluginInitOutput').value.trim(),description:$('pluginInitDescription').value.trim()})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{status.textContent='Created '+data.path}).catch(error=>status.textContent='Create failed: '+error.message)};
 </script>"##;
 
 fn request_model_stream<F>(

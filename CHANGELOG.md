@@ -74,6 +74,7 @@
   browser view.
 - Added `tailscode plugins init` to generate a valid, non-overwriting plugin
   scaffold with a manifest and executable JSON-line example.
+- Added a browser Create starter plugin form backed by `/api/plugins/init`.
 - Read-only workspace Files view with bounded previews and workspace path
   enforcement.
 - Dedicated browser file write and trash actions, still guarded by the
