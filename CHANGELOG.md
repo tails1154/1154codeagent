@@ -18,6 +18,7 @@
 - Browser Memory and Processes views, including durable notes, chat/memory
   search, process stdin, output polling, and termination.
 - Health, capabilities, redacted diagnostics, memory, and process APIs.
+- MCP server testing from Settings with tool-discovery feedback before saving.
 - Workspace bootstrap files, identity handling, skills installation, update
   and uninstall commands, GitHub templates, CI, and project documentation.
 

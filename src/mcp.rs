@@ -302,6 +302,14 @@ pub fn list_tools(servers: &[ServerConfig]) -> Vec<ToolDefinition> {
     found
 }
 
+pub fn probe_server(server: &ServerConfig) -> Result<Vec<String>> {
+    let tools = list_tools(std::slice::from_ref(server));
+    if tools.is_empty() {
+        anyhow::bail!("server returned no discoverable tools or could not be reached");
+    }
+    Ok(tools.into_iter().map(|tool| tool.name).collect())
+}
+
 pub fn call_tool(
     servers: &[ServerConfig],
     qualified_name: &str,

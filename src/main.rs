@@ -293,6 +293,7 @@ fn web(bind: &str) -> Result<()> {
             .route("/api/diagnostics", get(get_diagnostics))
             .route("/api/memory/search", get(search_memory_api))
             .route("/api/memory", axum::routing::post(save_memory_api))
+            .route("/api/mcp/test", axum::routing::post(test_mcp_api))
             .route("/api/processes", get(list_processes_api))
             .route(
                 "/api/processes/:id",
@@ -383,6 +384,7 @@ async fn get_capabilities(
         "features": [
             "streaming", "reasoning_events", "markdown", "uploads", "sessions",
             "memory", "memory_ui", "mcp", "persistent_processes", "process_controls",
+            "mcp_server_testing",
             "session_pinning", "session_import_export", "runtime_diagnostics",
             "context_compaction"
         ]
@@ -439,6 +441,11 @@ struct MemorySaveRequest {
     durable: bool,
 }
 
+#[derive(Deserialize)]
+struct McpTestRequest {
+    server: mcp::ServerConfig,
+}
+
 async fn search_memory_api(
     State(config): State<Arc<RwLock<Config>>>,
     Query(query): Query<MemorySearchQuery>,
@@ -463,6 +470,23 @@ async fn save_memory_api(
     let result = save_agent_memory(&config, &request.note, request.durable)
         .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
     Ok(Json(json!({"status": result})))
+}
+
+async fn test_mcp_api(
+    Json(request): Json<McpTestRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    if request.server.name.trim().is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "MCP server needs a name".to_owned(),
+        ));
+    }
+    let name = request.server.name.clone();
+    let tools = tokio::task::spawn_blocking(move || mcp::probe_server(&request.server))
+        .await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    Ok(Json(json!({"server": name, "tools": tools})))
 }
 
 #[derive(Deserialize)]
@@ -1215,6 +1239,7 @@ function setAgentDisplay(name){agentDisplay=(name||'TailsCode').trim()||'TailsCo
 const mcpField=$('mcpServers').parentElement,mcpInput=$('mcpServers'),mcpList=document.createElement('div'),addMcp=document.createElement('button'),mcpInfo=document.createElement('details');mcpInput.style.display='none';mcpInfo.open=true;mcpInfo.innerHTML='<summary>What is an MCP server?</summary><p class="hint">An MCP server is a small program or remote service that gives TailsCode extra tools or data. TailsCode supports local <b>stdio</b> commands and remote <b>Streamable HTTP</b> endpoints. The model may call the tools they expose, so only add servers you trust.</p><p class="hint">For local servers, use the command exactly as you would launch it in a terminal and put each argument on its own line. For remote servers, choose Remote URL and paste the server endpoint.</p>';mcpList.id='mcpList';mcpList.style.display='grid';mcpList.style.gap='10px';addMcp.className='button';addMcp.type='button';addMcp.textContent='Add server';mcpField.insertBefore(mcpInfo,mcpInput);mcpField.append(mcpList,addMcp);
 const mcpPresets=[{label:'Fetch web pages (uvx)',name:'fetch',command:'uvx',args:['mcp-server-fetch']},{label:'Filesystem (npx)',name:'filesystem',command:'npx',args:['-y','@modelcontextprotocol/server-filesystem','/path/to/folder']}];const preset=document.createElement('select');preset.innerHTML='<option value="">Add an example…</option>'+mcpPresets.map((x,i)=>'<option value="'+i+'">'+x.label+'</option>').join('');mcpInfo.append(preset);preset.onchange=()=>{if(preset.value==='')return;const example=mcpPresets[Number(preset.value)];renderMcp([...collectMcp(),example]);preset.value=''};
  mcpField.querySelector('label').textContent='MCP servers';
+new MutationObserver(()=>[...mcpList.querySelectorAll('.mcp-row')].forEach(row=>{if(row.dataset.probe)return;row.dataset.probe='1';let probe=document.createElement('button');probe.className='button';probe.type='button';probe.textContent='Test';probe.onclick=()=>{probe.disabled=true;probe.textContent='Testing…';let server={name:row.querySelector('.mcp-name').value.trim(),transport:row.querySelector('.mcp-transport')?.value||'stdio',url:row.querySelector('.mcp-url')?.value.trim()||null,command:row.querySelector('.mcp-command').value.trim(),args:row.querySelector('.mcp-args').value.split('\n').map(x=>x.trim()).filter(Boolean),enabled:true};fetch('/api/mcp/test',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({server:server})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{probe.textContent='✓ '+data.tools.length+' tools';setTimeout(()=>probe.textContent='Test',2200)}).catch(e=>{probe.textContent='Failed';probe.title=e.message;setTimeout(()=>probe.textContent='Test',2200)}).finally(()=>probe.disabled=false)};row.append(probe)})).observe(mcpList,{childList:true});
 function decorateMcpRows(){let saved=[];try{saved=JSON.parse(mcpInput.value||'[]')}catch(_){}[...mcpList.querySelectorAll('.mcp-row')].forEach((row,index)=>{if(row.dataset.decorated)return;row.dataset.decorated='1';const current=saved[index]||{};const transport=document.createElement('select');transport.className='mcp-transport';transport.title='How TailsCode connects to this server';transport.innerHTML='<option value="stdio">Local command</option><option value="streamable-http">Remote URL</option>';transport.value=current.transport||row.dataset.transport||'stdio';const url=document.createElement('input');url.className='mcp-url';url.placeholder='https://mcp.example.com/mcp';url.value=current.url||row.dataset.url||'';url.title='Streamable HTTP MCP endpoint';row.insertBefore(transport,row.firstChild);row.insertBefore(url,transport.nextSibling);row.style.gridTemplateColumns='1fr 1fr 1.5fr 1.3fr auto auto auto';const command=row.querySelector('.mcp-command'),args=row.querySelector('.mcp-args');const update=()=>{const remote=transport.value==='streamable-http';url.style.display=remote?'block':'none';command.parentElement.style.display=remote?'none':'grid';args.parentElement.style.display=remote?'none':'grid'};transport.onchange=update;update()})}new MutationObserver(decorateMcpRows).observe(mcpList,{childList:true});
 function field(label,element){const wrap=document.createElement('label');wrap.style.display='grid';wrap.style.gap='3px';wrap.style.color='var(--muted)';wrap.style.fontSize='12px';const text=document.createElement('span');text.textContent=label;wrap.append(text,element);return wrap}function renderMcp(items){mcpList.replaceChildren(...(items||[]).map(server=>{const row=document.createElement('div');row.className='mcp-row';row.dataset.transport=server.transport||'stdio';row.dataset.url=server.url||'';row.style.display='grid';row.style.gridTemplateColumns='1fr 1.5fr 1.3fr auto auto';row.style.gap='8px';const name=document.createElement('input');name.className='mcp-name';name.placeholder='filesystem';name.value=server.name||'';name.title='A short label for this server';const command=document.createElement('input');command.className='mcp-command';command.placeholder='npx, uvx, or python';command.value=server.command||'';command.title='Executable used to start the server';const args=document.createElement('textarea');args.className='mcp-args';args.rows=2;args.placeholder='one argument per line';args.value=(server.args||[]).join('\n');args.title='Arguments passed to the command';const enabled=document.createElement('input');enabled.className='mcp-enabled';enabled.type='checkbox';enabled.checked=server.enabled!==false;enabled.title='Enable this server';const remove=document.createElement('button');remove.className='button';remove.type='button';remove.textContent='Remove';remove.onclick=()=>row.remove();row.append(field('Name',name),field('Command',command),field('Arguments',args),field('Enabled',enabled),remove);return row}));}
 function collectMcp(){return [...mcpList.querySelectorAll('.mcp-row')].map(row=>({name:row.querySelector('.mcp-name').value.trim(),transport:row.querySelector('.mcp-transport')?.value||'stdio',url:row.querySelector('.mcp-url')?.value.trim()||null,command:row.querySelector('.mcp-command').value.trim(),args:row.querySelector('.mcp-args').value.split('\n').map(x=>x.trim()).filter(Boolean),enabled:row.querySelector('.mcp-enabled').checked})).filter(x=>x.name&&(x.transport==='streamable-http'?x.url:x.command))}addMcp.onclick=()=>renderMcp([...collectMcp(),{name:'',transport:'stdio',url:null,command:'',args:[],enabled:true}]);renderMcp([]);

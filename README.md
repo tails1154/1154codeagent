@@ -60,6 +60,7 @@ Settings support:
 
 - Local stdio servers, launched with a command and one argument per line.
 - Remote Streamable HTTP endpoints, such as a hosted MCP server URL.
+- A per-server Test action that discovers tools before saving the configuration.
 
 TailsCode discovers tools from enabled servers and routes calls through the
 same untrusted-output boundary. Codex's separately configured MCP servers are
