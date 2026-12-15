@@ -1598,6 +1598,17 @@ mod approval_tests {
             .is_err()
         );
     }
+
+    #[test]
+    fn allow_all_trash_can_target_system_paths() {
+        let workspace = tempfile::tempdir().unwrap();
+        let mut config = config(SecurityProfile::AllowAll);
+        config.workspace = workspace.path().to_path_buf();
+        assert_eq!(
+            agent_trash_path(&config, "/tmp/outside.txt").unwrap(),
+            PathBuf::from("/tmp/outside.txt")
+        );
+    }
 }
 
 fn wait_for_response<R: std::io::BufRead>(reader: &mut R, id: u64) -> Result<serde_json::Value> {
@@ -1772,6 +1783,18 @@ fn validate_patch_paths(config: &Config, patch_text: &str) -> Result<()> {
         workspace_file_path(config, path)?;
     }
     Ok(())
+}
+
+fn agent_trash_path(config: &Config, raw: &str) -> Result<PathBuf> {
+    if matches!(config.security, SecurityProfile::AllowAll) {
+        let path = Path::new(raw);
+        return Ok(if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            config.workspace.join(path)
+        });
+    }
+    workspace_file_path(config, raw)
 }
 
 fn search_memory(config: &Config, query: &str) -> Result<String> {
@@ -2345,7 +2368,7 @@ fn execute_agent_tool(
             let mut results = Vec::new();
             for value in paths {
                 let raw = value.as_str().context("trash path must be a string")?;
-                let path = workspace_file_path(config, raw)?;
+                let path = agent_trash_path(config, raw)?;
                 let status = std::process::Command::new("gio")
                     .arg("trash")
                     .arg(&path)
