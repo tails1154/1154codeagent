@@ -27,6 +27,7 @@ use std::{
     io::{self, BufRead, IsTerminal, Write},
     net::SocketAddr,
     path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, TryRecvError},
 };
 
 mod policy;
@@ -50,7 +51,12 @@ enum Command {
     /// Print the active configuration and workspace paths.
     Doctor,
     /// Send one turn to the configured model.
-    Chat { message: Option<String> },
+    Chat {
+        message: Option<String>,
+        /// Use the terminal UI instead of the browser UI.
+        #[arg(long)]
+        tui: bool,
+    },
     /// Open the browser UI with a streaming WebSocket chat.
     Web {
         /// Address to listen on.
@@ -127,6 +133,11 @@ struct Config {
     model: ModelConfig,
 }
 
+enum StreamEvent {
+    Delta(String),
+    Finished(std::result::Result<String, String>),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct ModelConfig {
     provider: ProviderKind,
@@ -145,7 +156,7 @@ fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Setup(args) => setup(args),
         Command::Doctor => doctor(),
-        Command::Chat { message } => chat(message.as_deref()),
+        Command::Chat { message, tui } => chat(message.as_deref(), tui),
         Command::Web { bind } => web(&bind),
         Command::Run { task } => run_agent(&task),
         Command::PolicyCheck { command } => policy_check(&command),
@@ -156,7 +167,7 @@ fn main() -> Result<()> {
     }
 }
 
-fn chat(message: Option<&str>) -> Result<()> {
+fn chat(message: Option<&str>, use_tui: bool) -> Result<()> {
     let state = state_dir()?;
     let config_path = state.join("config.toml");
     let config: Config = toml::from_str(
@@ -165,7 +176,10 @@ fn chat(message: Option<&str>) -> Result<()> {
     )
     .context("parsing config.toml")?;
     if message.is_none() {
-        return run_tui(&config);
+        if use_tui {
+            return run_tui(&config);
+        }
+        return web("127.0.0.1:8787");
     }
     let system = workspace_context(&config.workspace)?;
     let user_message = message.unwrap_or_default();
@@ -211,6 +225,22 @@ async fn web_socket(
 
 async fn handle_web_socket(mut socket: WebSocket, config: Config) {
     while let Some(Ok(Message::Text(message))) = socket.recv().await {
+        let user_message = message.to_string();
+        let is_bootstrap = user_message == "\0BOOTSTRAP";
+        if is_bootstrap && config.workspace.join(".bootstrap-complete").exists() {
+            let _ = socket.send(Message::Text("\0DONE".into())).await;
+            continue;
+        }
+        if !is_bootstrap {
+            if let Err(error) = append_memory(&config.workspace, "user", &user_message) {
+                let _ = socket
+                    .send(Message::Text(
+                        format!("\0ERROR saving user message: {error}").into(),
+                    ))
+                    .await;
+                continue;
+            }
+        }
         let system = match workspace_context(&config.workspace) {
             Ok(value) => value,
             Err(error) => {
@@ -222,7 +252,11 @@ async fn handle_web_socket(mut socket: WebSocket, config: Config) {
         };
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<String>();
         let worker_config = config.clone();
-        let worker_message = message.to_string();
+        let worker_message = if is_bootstrap {
+            "Read BOOTSTRAP.md and introduce yourself to the user. Ask only the questions it requests.".to_owned()
+        } else {
+            user_message.clone()
+        };
         tokio::task::spawn_blocking(move || {
             let result = provider_turn_stream(&worker_config, &system, &worker_message, |delta| {
                 sender
@@ -238,13 +272,24 @@ async fn handle_web_socket(mut socket: WebSocket, config: Config) {
         let _ = socket
             .send(Message::Text("\0STATUS streaming".into()))
             .await;
+        let mut response_text = String::new();
         while let Some(chunk) = receiver.recv().await {
             let done = chunk == "\0DONE";
             let error = chunk.starts_with("\0ERROR ");
+            if !done && !error && !chunk.starts_with("\0STATUS ") {
+                response_text.push_str(&chunk);
+            }
             if socket.send(Message::Text(chunk.into())).await.is_err() {
                 return;
             }
             if done || error {
+                if done {
+                    let _ = append_memory(&config.workspace, "agent", &response_text);
+                    if is_bootstrap {
+                        let _ =
+                            fs::write(config.workspace.join(".bootstrap-complete"), "completed\n");
+                    }
+                }
                 break;
             }
         }
@@ -267,6 +312,7 @@ const log=document.querySelector('#log'), input=document.querySelector('input');
 const ws=new WebSocket(`ws://${location.host}/ws`); let current=null;
 function line(cls,text){const e=document.createElement('div');e.className=cls;e.textContent=text;log.append(e);return e}
 ws.onmessage=e=>{let x=e.data;if(x.startsWith('\0STATUS ')){line('status',x.slice(8));return}if(x==='\0DONE'){current=null;return}if(x.startsWith('\0ERROR ')){line('status',x.slice(7));current=null;return}if(!current)current=line('agent','Agent: ');current.textContent+=x};
+ws.onopen=()=>ws.send('\0BOOTSTRAP');
 document.querySelector('form').onsubmit=e=>{e.preventDefault();let x=input.value.trim();if(!x||ws.readyState!==1)return;line('you','You: '+x);ws.send(x);input.value=''};
 </script>"##;
 
@@ -347,6 +393,20 @@ where
         ProviderKind::LlamaServer => request_model_stream(config, system, message, on_delta),
         ProviderKind::CodexAppServer => codex_turn_stream(config, system, message, on_delta),
     }
+}
+
+fn spawn_provider_stream(config: Config, system: String, message: String) -> Receiver<StreamEvent> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let result = provider_turn_stream(&config, &system, &message, |delta| {
+            sender
+                .send(StreamEvent::Delta(delta.to_owned()))
+                .map_err(|_| anyhow::anyhow!("conversation was cancelled"))
+        });
+        let finished = result.map_err(|error| error.to_string());
+        let _ = sender.send(StreamEvent::Finished(finished));
+    });
+    receiver
 }
 
 fn codex_turn(config: &Config, system: &str, message: &str) -> Result<String> {
@@ -841,6 +901,8 @@ fn tui_loop(config: &Config, tui: &mut Terminal<CrosstermBackend<io::Stdout>>) -
     let mut transcript: Vec<(String, String)> = Vec::new();
     let mut scroll = 0usize;
     let mut status = String::new();
+    let mut pending: Option<Receiver<StreamEvent>> = None;
+    let mut pending_user: Option<String> = None;
     if !config.workspace.join(".bootstrap-complete").exists() {
         status = "Thinking ⠋".to_owned();
         draw_tui(tui, config, &transcript, &input, scroll, &status)?;
@@ -863,6 +925,43 @@ fn tui_loop(config: &Config, tui: &mut Terminal<CrosstermBackend<io::Stdout>>) -
         result?;
     }
     loop {
+        let mut events = Vec::new();
+        if let Some(receiver) = pending.as_ref() {
+            loop {
+                match receiver.try_recv() {
+                    Ok(event) => events.push(event),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        events.push(StreamEvent::Finished(Err(
+                            "provider worker disconnected".to_owned()
+                        )));
+                        break;
+                    }
+                }
+            }
+        }
+        for event in events {
+            match event {
+                StreamEvent::Delta(delta) => {
+                    if let Some((_, content)) = transcript.last_mut() {
+                        content.push_str(&delta);
+                    }
+                }
+                StreamEvent::Finished(result) => {
+                    status.clear();
+                    pending = None;
+                    let _ = pending_user.take();
+                    match result {
+                        Ok(response) => append_memory(&config.workspace, "agent", &response)?,
+                        Err(error) => {
+                            if let Some((_, content)) = transcript.last_mut() {
+                                content.push_str(&format!("\n\n[error: {error}]"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
         draw_tui(tui, config, &transcript, &input, scroll, &status)?;
         if event::poll(std::time::Duration::from_millis(100))? {
             if let Event::Key(key) = event::read()? {
@@ -871,12 +970,23 @@ fn tui_loop(config: &Config, tui: &mut Terminal<CrosstermBackend<io::Stdout>>) -
                 }
                 match key.code {
                     KeyCode::Char('q') if input.is_empty() => break,
+                    KeyCode::Esc if pending.is_some() => {
+                        pending = None;
+                        pending_user = None;
+                        status = "Cancelled".to_owned();
+                    }
                     KeyCode::Esc => break,
                     KeyCode::Char('c')
                         if key
                             .modifiers
                             .contains(crossterm::event::KeyModifiers::CONTROL) =>
                     {
+                        if pending.is_some() {
+                            pending = None;
+                            pending_user = None;
+                            status = "Cancelled".to_owned();
+                            continue;
+                        }
                         break;
                     }
                     KeyCode::Up => scroll = scroll.saturating_add(1),
@@ -887,33 +997,18 @@ fn tui_loop(config: &Config, tui: &mut Terminal<CrosstermBackend<io::Stdout>>) -
                     KeyCode::Backspace => {
                         input.pop();
                     }
-                    KeyCode::Enter if !input.trim().is_empty() => {
+                    KeyCode::Enter if !input.trim().is_empty() && pending.is_none() => {
                         let message = std::mem::take(&mut input);
                         transcript.push(("you".into(), message.clone()));
                         transcript.push(("agent".into(), String::new()));
                         status = "Thinking ⠋".to_owned();
-                        draw_tui(tui, config, &transcript, &input, scroll, &status)?;
-                        let result = provider_turn_stream(
-                            config,
-                            &workspace_context(&config.workspace)?,
-                            &message,
-                            |delta| {
-                                if let Some((_, content)) = transcript.last_mut() {
-                                    content.push_str(delta);
-                                }
-                                draw_tui(tui, config, &transcript, &input, scroll, &status)
-                            },
-                        );
-                        status.clear();
                         append_memory(&config.workspace, "user", &message)?;
-                        match result {
-                            Ok(response) => append_memory(&config.workspace, "agent", &response)?,
-                            Err(error) => {
-                                if let Some((_, content)) = transcript.last_mut() {
-                                    content.push_str(&format!("\n\n[error: {error}]"));
-                                }
-                            }
-                        }
+                        pending_user = Some(message.clone());
+                        pending = Some(spawn_provider_stream(
+                            config.clone(),
+                            workspace_context(&config.workspace)?,
+                            message,
+                        ));
                     }
                     _ => {}
                 }
@@ -1214,10 +1309,16 @@ fn setup(args: SetupArgs) -> Result<()> {
     println!("Workspace: {}", workspace.display());
     println!("Security:  {:?}", config.security);
     if interactive {
-        println!("Starting your agent bootstrap...\n");
-        run_tui(&config)?;
+        if prompt_yes_no("Start the local TailsCode web UI now?", true) {
+            println!("Starting your agent web UI at http://127.0.0.1:8787 ...\n");
+            web("127.0.0.1:8787")?;
+        } else {
+            println!("Run `tailscode chat` when you want to start the web UI.");
+        }
     } else {
-        println!("Run `tailscode chat` to open the agent TUI.");
+        println!(
+            "Run `tailscode chat` to open the agent web UI, or `tailscode chat --tui` for terminal mode."
+        );
     }
     Ok(())
 }
@@ -1322,6 +1423,21 @@ fn prompt(label: &str, default: &str) -> String {
         }
     }
     default.to_owned()
+}
+
+fn prompt_yes_no(label: &str, default: bool) -> bool {
+    let suffix = if default { "Y/n" } else { "y/N" };
+    print!("{label} [{suffix}]: ");
+    let _ = io::stdout().flush();
+    let mut input = String::new();
+    if io::stdin().read_line(&mut input).is_err() {
+        return default;
+    }
+    match input.trim().to_ascii_lowercase().as_str() {
+        "y" | "yes" => true,
+        "n" | "no" => false,
+        _ => default,
+    }
 }
 
 fn prompt_provider() -> ProviderKind {
