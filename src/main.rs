@@ -291,6 +291,8 @@ fn web(bind: &str) -> Result<()> {
             .route("/api/health", get(get_health))
             .route("/api/capabilities", get(get_capabilities))
             .route("/api/diagnostics", get(get_diagnostics))
+            .route("/api/memory/search", get(search_memory_api))
+            .route("/api/memory", axum::routing::post(save_memory_api))
             .route("/api/config", get(get_config).post(update_config))
             .route("/api/models", get(get_models))
             .route("/api/test", axum::routing::post(test_provider))
@@ -411,6 +413,44 @@ async fn get_diagnostics(
         "mcp_configured": config.mcp_servers.iter().filter(|server| server.enabled).count(),
         "exa_configured": std::env::var("EXA_API_KEY").is_ok() || load_exa_key().ok().flatten().is_some(),
     })))
+}
+
+#[derive(Deserialize)]
+struct MemorySearchQuery {
+    q: String,
+}
+
+#[derive(Deserialize)]
+struct MemorySaveRequest {
+    note: String,
+    #[serde(default)]
+    durable: bool,
+}
+
+async fn search_memory_api(
+    State(config): State<Arc<RwLock<Config>>>,
+    Query(query): Query<MemorySearchQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let config = cloned_config(&config).ok_or((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "config lock poisoned".to_owned(),
+    ))?;
+    let results = search_memory(&config, &query.q)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    Ok(Json(json!({"query": query.q, "results": results})))
+}
+
+async fn save_memory_api(
+    State(config): State<Arc<RwLock<Config>>>,
+    Json(request): Json<MemorySaveRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let config = cloned_config(&config).ok_or((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "config lock poisoned".to_owned(),
+    ))?;
+    let result = save_agent_memory(&config, &request.note, request.durable)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    Ok(Json(json!({"status": result})))
 }
 
 async fn web_socket(
@@ -1100,6 +1140,7 @@ nav button{display:block;width:100%;text-align:left;border:0;background:transpar
 <script>
 const $=id=>document.getElementById(id),log=$('log');let input=$('message');let current=null,reasoning=null,busy=false,statusLine=null,configured=false,bootstrapStarted=false,agentDisplay='TailsCode';const sessionId=new URLSearchParams(location.search).get('session');
 document.querySelector('#settingsView .card .hint').textContent='Save the provider and model, then test the connection. Your agent chooses its name during the first bootstrap conversation.';
+const memoryTab=document.createElement('button');memoryTab.id='memoryTab';memoryTab.textContent='Memory';$('settingsTab').before(memoryTab);const memoryView=document.createElement('section');memoryView.id='memoryView';memoryView.className='view';memoryView.innerHTML='<div class="settings"><div class="card"><h2>Memory</h2><p class="hint">Search durable memory and saved chat messages, or add a note for the agent to remember.</p><form id="memorySearchForm" class="composer"><input id="memoryQuery" placeholder="Search memory and chats"><button class="button">Search</button></form><pre id="memoryResults" class="diagnostic-output">Search results will appear here.</pre></div><div class="card"><h2>Save a memory</h2><textarea id="memoryNote" rows="5" placeholder="A preference, decision, or useful fact"></textarea><label class="hint"><input id="memoryDurable" type="checkbox"> Also copy this note to durable MEMORY.md</label><div class="actions"><button id="saveMemory" class="button" type="button">Save memory</button><span id="memorySaved" class="saved"></span></div></div></div>';document.querySelector('main').insertBefore(memoryView,$('settingsView'));
 const singleLineInput=input, multilineInput=document.createElement('textarea');multilineInput.id='message';multilineInput.rows=1;multilineInput.autocomplete='off';multilineInput.placeholder=singleLineInput.placeholder;singleLineInput.replaceWith(multilineInput);input=multilineInput;input.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();$('chatForm').requestSubmit()}});
 function setAgentDisplay(name){agentDisplay=(name||'TailsCode').trim()||'TailsCode';$('agentBrand').textContent=agentDisplay;$('message').placeholder='Ask '+agentDisplay+' to do something';document.title=agentDisplay;document.querySelectorAll('.msg.agent .who').forEach(x=>x.textContent=agentDisplay);$('title').textContent=agentDisplay+' — Chat'}
 const mcpField=$('mcpServers').parentElement,mcpInput=$('mcpServers'),mcpList=document.createElement('div'),addMcp=document.createElement('button'),mcpInfo=document.createElement('details');mcpInput.style.display='none';mcpInfo.open=true;mcpInfo.innerHTML='<summary>What is an MCP server?</summary><p class="hint">An MCP server is a small program or remote service that gives TailsCode extra tools or data. TailsCode supports local <b>stdio</b> commands and remote <b>Streamable HTTP</b> endpoints. The model may call the tools they expose, so only add servers you trust.</p><p class="hint">For local servers, use the command exactly as you would launch it in a terminal and put each argument on its own line. For remote servers, choose Remote URL and paste the server endpoint.</p>';mcpList.id='mcpList';mcpList.style.display='grid';mcpList.style.gap='10px';addMcp.className='button';addMcp.type='button';addMcp.textContent='Add server';mcpField.insertBefore(mcpInfo,mcpInput);mcpField.append(mcpList,addMcp);
@@ -1117,8 +1158,9 @@ const ws=new WebSocket(`ws://${location.host}/ws${sessionId?'?session='+encodeUR
 ws.onmessage=e=>{let x=e.data;if(x.startsWith('\0HISTORY ')){try{JSON.parse(x.slice(9)).forEach(m=>line(m.role==='user'?'you':'agent',m.content||''))}catch(_){}return}if(x.startsWith('\0STATUS ')){status(x.slice(8));return}if(x.startsWith('\0REASONING ')){if(!reasoning){reasoning=line('status','Reasoning: ')}reasoning.dataset.raw+=x.slice(11);reasoning.innerHTML=renderMarkdown(reasoning.dataset.raw);return}if(x==='\0DONE'){if(statusLine){statusLine.className='status';statusLine.textContent='';}fetch('/api/config').then(r=>r.json()).then(c=>setAgentDisplay(c.display_name)).catch(()=>{});current=null;reasoning=null;busy=false;input.disabled=false;loadSessions();return}if(x.startsWith('\0ERROR ')){status(x.slice(7));statusLine.className='status';current=null;reasoning=null;busy=false;input.disabled=false;return}if(!current)current=line('agent','');const wasBottom=atBottom();current.dataset.raw+=x;current.innerHTML=renderMarkdown(current.dataset.raw);follow(wasBottom)};
 $('chatForm').onsubmit=e=>{e.preventDefault();let x=input.value.trim();if(!x||ws.readyState!==1||busy)return;line('you',x);ws.send(x);input.value='';busy=true;input.disabled=true};
 $('attach').onclick=()=>$('file').click();$('file').onchange=()=>{let file=$('file').files[0];if(!file)return;let data=new FormData();data.append('file',file);status('Uploading '+file.name+'...');fetch('/api/upload',{method:'POST',body:data}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(x=>status('Uploaded '+x.uploaded.join(', '))).catch(e=>status('Upload failed: '+e.message))};
-function show(which){$('chatView').classList.toggle('active',which==='chat');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?agentDisplay+' — Chat':'Settings';if(which==='chat')input.focus()}
+function show(which){$('chatView').classList.toggle('active',which==='chat');$('memoryView').classList.toggle('active',which==='memory');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('memoryTab').classList.toggle('active',which==='memory');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?agentDisplay+' — Chat':which==='memory'?'Memory':'Settings';if(which==='chat')input.focus()}
 $('chatTab').onclick=()=>show('chat');$('settingsTab').onclick=()=>show('settings');$('back').onclick=()=>show('chat');
+$('memoryTab').onclick=()=>show('memory');$('memorySearchForm').onsubmit=e=>{e.preventDefault();let q=$('memoryQuery').value.trim();if(!q)return;$('memoryResults').textContent='Searching memory and chats...';fetch('/api/memory/search?q='+encodeURIComponent(q)).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>$('memoryResults').textContent=data.results).catch(e=>$('memoryResults').textContent='Search failed: '+e.message)};$('saveMemory').onclick=()=>{let note=$('memoryNote').value.trim();if(!note)return;$('saveMemory').disabled=true;fetch('/api/memory',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({note:note,durable:$('memoryDurable').checked})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>{$('memoryNote').value='';$('memorySaved').textContent='Saved';setTimeout(()=>$('memorySaved').textContent='',1800)}).catch(e=>$('memorySaved').textContent='Save failed: '+e.message).finally(()=>$('saveMemory').disabled=false)};
 function loadSessions(){const q=$('sessionSearch').value.trim();fetch('/api/sessions/search?q='+encodeURIComponent(q)).then(r=>r.json()).then(items=>{$('sessionList').replaceChildren(...items.map(s=>{let row=document.createElement('div');row.style.display='flex';row.style.gap='4px';let b=document.createElement('button');b.textContent=(s.pinned?'★ ':'')+(s.title||s.id);b.title='Open chat';b.style.flex='1';b.onclick=()=>location.href='?session='+encodeURIComponent(s.id);let pin=document.createElement('button');pin.className='button';pin.textContent=s.pinned?'★':'☆';pin.title=s.pinned?'Unpin chat':'Pin chat';pin.onclick=event=>{event.stopPropagation();fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({pinned:!s.pinned})}).then(r=>{if(!r.ok)throw Error('pin failed');return r.json()}).then(loadSessions).catch(()=>alert('Could not update pin'))};let rename=document.createElement('button');rename.className='button';rename.textContent='✎';rename.title='Rename chat';rename.onclick=event=>{event.stopPropagation();let title=prompt('Chat name',s.title||'');if(!title)return;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({title:title})}).then(r=>{if(!r.ok)throw Error('rename failed');return r.json()}).then(loadSessions).catch(()=>alert('Could not rename chat'))};let del=document.createElement('button');del.className='button';del.textContent='×';del.title='Delete chat';del.style.padding='4px 9px';del.onclick=event=>{event.stopPropagation();if(!confirm('Move this chat to the system trash?'))return;del.disabled=true;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'DELETE'}).then(r=>{if(!r.ok)throw Error('delete failed');if(sessionId===s.id)location.href='/';else loadSessions()}).catch(()=>{del.disabled=false;alert('Could not delete this chat')})};row.append(b,pin,rename,del);return row}))}).catch(()=>{})} $('sessionSearch').oninput=loadSessions;
 $('newChat').onclick=()=>location.href='/';loadSessions(); $('exportChat').onclick=()=>{if(!sessionId){alert('Send a message before exporting this chat');return}fetch('/api/sessions/'+encodeURIComponent(sessionId)+'/export').then(r=>{if(!r.ok)throw Error('export failed');return r.json()}).then(data=>{let blob=new Blob([data.content],{type:'text/markdown'});let link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=(data.title||sessionId)+'.md';link.click();URL.revokeObjectURL(link.href)}).catch(()=>alert('Could not export chat'))};
 $('exportJson').onclick=()=>{if(!sessionId){alert('Send a message before exporting this chat');return}fetch('/api/sessions/'+encodeURIComponent(sessionId)+'/export').then(r=>{if(!r.ok)throw Error('export failed');return r.json()}).then(data=>{let payload=JSON.stringify({title:data.title,messages:data.messages||[]},null,2);let blob=new Blob([payload],{type:'application/json'});let link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=(data.title||sessionId)+'.json';link.click();URL.revokeObjectURL(link.href)}).catch(()=>alert('Could not export chat'))};
