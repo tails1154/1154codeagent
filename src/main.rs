@@ -43,6 +43,14 @@ enum Command {
     },
     /// Append a durable note to today's agent memory log.
     Memory { note: String },
+    /// Execute a shell command through the active policy.
+    Shell {
+        command: String,
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+    },
+    /// Move paths to the operating system trash.
+    Trash { paths: Vec<PathBuf> },
 }
 
 #[derive(Subcommand, Debug)]
@@ -103,6 +111,8 @@ fn main() -> Result<()> {
         Command::PolicyCheck { command } => policy_check(&command),
         Command::Skills { command } => skills(command),
         Command::Memory { note } => memory_note(&note),
+        Command::Shell { command, cwd } => shell(&command, cwd.as_deref()),
+        Command::Trash { paths } => trash(&paths),
     }
 }
 
@@ -263,6 +273,48 @@ fn memory_note(note: &str) -> Result<()> {
     let workspace = load_config()?.workspace;
     append_memory(&workspace, "user note", note)?;
     println!("Saved to today's memory log.");
+    Ok(())
+}
+
+fn shell(command: &str, cwd: Option<&Path>) -> Result<()> {
+    if let policy::ShellDecision::RedirectToTrash { reason } = policy::check_shell_command(command)
+    {
+        println!("redirect-to-trash: {reason}");
+        return Ok(());
+    }
+    let config = load_config()?;
+    let mut process = std::process::Command::new("sh");
+    process.arg("-c").arg(command);
+    process.current_dir(cwd.unwrap_or(&config.workspace));
+    let output = process.output().context("executing shell command")?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let content = format!(
+        "stdout:\n{stdout}\nstderr:\n{stderr}\nexit_code: {:?}",
+        output.status.code()
+    );
+    println!(
+        "{}",
+        policy::UntrustedToolOutput::new("shell", content).render_for_model()
+    );
+    Ok(())
+}
+
+fn trash(paths: &[PathBuf]) -> Result<()> {
+    if paths.is_empty() {
+        anyhow::bail!("provide at least one path to trash");
+    }
+    for path in paths {
+        let status = std::process::Command::new("gio")
+            .arg("trash")
+            .arg(path)
+            .status()
+            .with_context(|| format!("trashing {}", path.display()))?;
+        if !status.success() {
+            anyhow::bail!("gio could not move {} to trash", path.display());
+        }
+        println!("Moved to trash: {}", path.display());
+    }
     Ok(())
 }
 
