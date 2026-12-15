@@ -112,7 +112,10 @@ impl ProcessManager {
             .sessions
             .remove(id)
             .context("unknown process session")?;
-        let status = session.child.kill().and_then(|_| session.child.wait())?;
+        let status = match session.child.try_wait()? {
+            Some(status) => status,
+            None => session.child.kill().and_then(|_| session.child.wait())?,
+        };
         Ok(format!(
             "{id} terminated with {status}\n{}",
             session.output.try_iter().collect::<String>()
@@ -166,6 +169,7 @@ mod tests {
         assert!(!details[0].running);
         assert!(manager.details().iter().any(|detail| detail.id == id));
         assert!(manager.terminate(&id).unwrap().contains(&id));
+        assert!(manager.details().is_empty());
         assert_eq!(manager.len(), 0);
     }
 }

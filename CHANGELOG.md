@@ -34,6 +34,7 @@
 - Browser Processes view can now start interactive commands through the same
   policy and workspace-CWD enforcement, then send stdin or terminate them.
 - Process cards now show command, working directory, and live/exited state.
+- Removing an exited process is now safe and idempotent.
 - Workspace bootstrap files, identity handling, skills installation, update
   and uninstall commands, GitHub templates, CI, and project documentation.
 
