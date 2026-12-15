@@ -42,6 +42,8 @@
   entries.
 - `tailscode doctor` now reports local-binary presence and read-only user-service
   installed, active, and enabled state, including in `--json` output.
+- Added `tailscode service status --json` for script-friendly service checks,
+  including when the unit is not installed.
 - `tailscode update --local` now restarts the installed user web service after
   a successful binary update.
 - Local binary updates now stage and atomically swap the executable, avoiding a

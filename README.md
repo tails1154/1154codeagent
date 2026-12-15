@@ -182,6 +182,7 @@ tailscode shell "command"
 tailscode trash PATH...
 tailscode update --local
 tailscode service status
+tailscode service status --json
 tailscode service restart
 tailscode uninstall
 ```

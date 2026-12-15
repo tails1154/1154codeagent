@@ -163,7 +163,7 @@ enum PluginsCommand {
     Disable { name: String },
 }
 
-#[derive(Subcommand, Debug)]
+#[derive(Subcommand, Debug, Clone, Copy)]
 enum ServiceCommand {
     /// Start and enable the web service.
     Start,
@@ -172,7 +172,11 @@ enum ServiceCommand {
     /// Restart the web service.
     Restart,
     /// Print the service status.
-    Status,
+    Status {
+        /// Emit machine-readable status instead of systemd text.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(clap::Args, Debug)]
@@ -4421,6 +4425,13 @@ fn service_command(command: ServiceCommand) -> Result<()> {
     let unit = dirs::config_dir()
         .context("could not determine the user config directory")?
         .join("systemd/user/tailscode-web.service");
+    if let ServiceCommand::Status { json: true } = command {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&user_service_diagnostics())?
+        );
+        return Ok(());
+    }
     if !unit.is_file() {
         anyhow::bail!("TailsCode user service is not installed; run tailscode setup first");
     }
@@ -4428,7 +4439,10 @@ fn service_command(command: ServiceCommand) -> Result<()> {
         ServiceCommand::Start => vec!["--user", "enable", "--now", "tailscode-web.service"],
         ServiceCommand::Stop => vec!["--user", "disable", "--now", "tailscode-web.service"],
         ServiceCommand::Restart => vec!["--user", "restart", "tailscode-web.service"],
-        ServiceCommand::Status => vec!["--user", "status", "--no-pager", "tailscode-web.service"],
+        ServiceCommand::Status { json: false } => {
+            vec!["--user", "status", "--no-pager", "tailscode-web.service"]
+        }
+        ServiceCommand::Status { json: true } => unreachable!(),
     };
     let status = std::process::Command::new("systemctl")
         .args(args)
