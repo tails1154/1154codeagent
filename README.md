@@ -1,5 +1,8 @@
 # TailsCode
 
+[![Build](https://github.com/tails1154/tailscode/actions/workflows/ci.yml/badge.svg)](https://github.com/tails1154/tailscode/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 TailsCode is a local-first agentic coding harness written in Rust. It connects to a local `llama-server` or the OpenAI Codex app-server, keeps workspace state in Markdown, and exposes a browser UI with streamed responses, tool activity, memory, and settings.
 
 ## Quick start
