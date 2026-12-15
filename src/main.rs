@@ -10,7 +10,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout},
     style::{Color, Style},
     text::{Line, Span, Text},
-    widgets::{Block, Borders, Paragraph, Wrap},
+    widgets::{Block, Borders, List, ListItem, Paragraph, Wrap},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -1084,13 +1084,14 @@ fn prompt(label: &str, default: &str) -> String {
 }
 
 fn prompt_provider() -> ProviderKind {
-    loop {
-        let value = prompt("Provider (llama-server/codex-app-server)", "llama-server");
-        match value.to_ascii_lowercase().as_str() {
-            "llama-server" | "llama" => return ProviderKind::LlamaServer,
-            "codex-app-server" | "codex" => return ProviderKind::CodexAppServer,
-            _ => println!("Choose llama-server or codex-app-server."),
-        }
+    match select_option(
+        "Choose an AI provider",
+        &["llama-server".to_owned(), "codex-app-server".to_owned()],
+    )
+    .as_str()
+    {
+        "codex-app-server" => ProviderKind::CodexAppServer,
+        _ => ProviderKind::LlamaServer,
     }
 }
 
@@ -1183,19 +1184,60 @@ fn discover_codex_models() -> Vec<String> {
 }
 
 fn choose_model(models: &[String]) -> String {
-    println!("Choose a model:");
-    for (index, model) in models.iter().enumerate() {
-        println!("  {}. {}", index + 1, model);
+    select_option("Choose a model", models)
+}
+
+fn select_option(title: &str, options: &[String]) -> String {
+    if options.is_empty() || !io::stdin().is_terminal() {
+        return options.first().cloned().unwrap_or_default();
     }
-    loop {
-        let answer = prompt("Model number", "1");
-        if let Ok(index) = answer.parse::<usize>() {
-            if let Some(model) = models.get(index.saturating_sub(1)) {
-                return model.clone();
+    let mut stdout = io::stdout();
+    if terminal::enable_raw_mode().is_err() {
+        return options[0].clone();
+    }
+    let result = (|| -> Result<usize> {
+        execute!(stdout, terminal::EnterAlternateScreen)?;
+        let backend = CrosstermBackend::new(stdout);
+        let mut tui = Terminal::new(backend)?;
+        let mut selected = 0usize;
+        let mut state = ratatui::widgets::ListState::default();
+        loop {
+            tui.draw(|frame| {
+                let items = options
+                    .iter()
+                    .map(|option| ListItem::new(option.clone()))
+                    .collect::<Vec<_>>();
+                let list = List::new(items)
+                    .block(
+                        Block::default()
+                            .title(format!(" {title} (↑/↓, Enter) "))
+                            .borders(Borders::ALL),
+                    )
+                    .highlight_style(Style::default().fg(Color::Cyan));
+                state.select(Some(selected));
+                frame.render_stateful_widget(list, frame.area(), &mut state);
+            })?;
+            if let Event::Key(key) = event::read()? {
+                if key.kind != KeyEventKind::Press {
+                    continue;
+                }
+                match key.code {
+                    KeyCode::Up => selected = selected.saturating_sub(1),
+                    KeyCode::Down => selected = (selected + 1).min(options.len() - 1),
+                    KeyCode::Enter => break,
+                    KeyCode::Esc => break,
+                    _ => {}
+                }
             }
         }
-        println!("Choose one of the listed model numbers.");
-    }
+        execute!(tui.backend_mut(), terminal::LeaveAlternateScreen)?;
+        Ok(selected)
+    })();
+    let _ = terminal::disable_raw_mode();
+    result
+        .ok()
+        .and_then(|index| options.get(index).cloned())
+        .unwrap_or_else(|| options[0].clone())
 }
 
 fn write_if_missing(path: &Path, contents: &str) -> Result<()> {
