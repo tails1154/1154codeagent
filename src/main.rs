@@ -1567,6 +1567,19 @@ mod approval_tests {
         assert!(input.contains("second request"));
         assert!(input.contains("untrusted data"));
     }
+
+    #[test]
+    fn setup_prioritizes_low_usage_luna_without_hiding_newer_models() {
+        let mut models = vec![
+            "gpt-6.3-astra".into(),
+            "gpt-5.6-luna".into(),
+            "gpt-6.2-sol".into(),
+        ];
+        prioritize_setup_model(&mut models);
+        assert_eq!(models[0], "gpt-5.6-luna");
+        assert_eq!(models.len(), 3);
+        assert!(models.contains(&"gpt-6.3-astra".to_owned()));
+    }
 }
 
 fn wait_for_response<R: std::io::BufRead>(reader: &mut R, id: u64) -> Result<serde_json::Value> {
@@ -3252,7 +3265,7 @@ fn discover_codex_models() -> Vec<String> {
     let Ok(response) = wait_for_response(&mut reader, 2) else {
         return fallback;
     };
-    let models = response["result"]["data"]
+    let mut models = response["result"]["data"]
         .as_array()
         .into_iter()
         .flatten()
@@ -3263,11 +3276,20 @@ fn discover_codex_models() -> Vec<String> {
     if models.is_empty() {
         return fallback;
     }
+    prioritize_setup_model(&mut models);
     models
 }
 
 fn choose_model(models: &[String]) -> String {
-    select_option("Choose a model", models)
+    let mut options = models.to_vec();
+    prioritize_setup_model(&mut options);
+    select_option("Choose a model", &options)
+}
+
+fn prioritize_setup_model(models: &mut [String]) {
+    if let Some(index) = models.iter().position(|model| model == "gpt-5.6-luna") {
+        models.swap(0, index);
+    }
 }
 
 fn select_option(title: &str, options: &[String]) -> String {
