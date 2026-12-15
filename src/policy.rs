@@ -46,7 +46,7 @@ pub fn check_shell_command(command: &str) -> ShellDecision {
 
 fn contains_rm_command(tokens: &[&str]) -> bool {
     tokens.iter().any(|token| {
-        let normalized = token.trim_matches(|c: char| c == '\'' || c == '"');
+        let normalized = normalize_shell_token(token);
         Path::new(normalized)
             .file_name()
             .and_then(|name| name.to_str())
@@ -56,16 +56,25 @@ fn contains_rm_command(tokens: &[&str]) -> bool {
 
 fn has_recursive_force_flags(tokens: &[&str]) -> bool {
     let recursive = tokens.iter().any(|token| {
-        let token = token.trim_matches(|c: char| c == '\'' || c == '"');
+        let token = normalize_shell_token(token);
         token == "--recursive"
             || (token.starts_with('-') && !token.starts_with("--") && token[1..].contains('r'))
     });
     let force = tokens.iter().any(|token| {
-        let token = token.trim_matches(|c: char| c == '\'' || c == '"');
+        let token = normalize_shell_token(token);
         token == "--force"
             || (token.starts_with('-') && !token.starts_with("--") && token[1..].contains('f'))
     });
     recursive && force
+}
+
+fn normalize_shell_token(token: &str) -> &str {
+    token.trim_matches(|c: char| {
+        matches!(
+            c,
+            '\'' | '"' | '`' | '$' | '(' | ')' | '{' | '}' | '[' | ']'
+        )
+    })
 }
 
 fn escape_attribute(value: &str) -> String {
@@ -96,6 +105,8 @@ mod tests {
             "rm -fr build",
             "/bin/rm --recursive --force build",
             "sudo rm -rf build",
+            "echo $(rm -rf build)",
+            "echo `rm -rf build`",
         ] {
             assert!(
                 matches!(
