@@ -78,6 +78,7 @@ streaming turns, generates titles,
 lists, searches, renames, pins, exports Markdown/JSON, imports JSON, and can
 move individual chats to the operating-system trash. Its Memory view searches
 chats and Markdown memory and saves durable notes. Its Processes view lists
+session entries with their last-updated time.
 interactive agent processes, can start policy-checked commands, accepts stdin,
 and can terminate them. Each process card shows its command, working directory,
 and live/exited state; exited sessions can be removed without trying to kill an

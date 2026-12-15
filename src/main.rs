@@ -201,6 +201,8 @@ struct SessionRecord {
     id: String,
     title: String,
     #[serde(default)]
+    updated_at: String,
+    #[serde(default)]
     pinned: bool,
     #[serde(default)]
     messages: Vec<serde_json::Value>,
@@ -420,6 +422,7 @@ async fn get_capabilities(
             "clear_exited_processes",
             "copy_process_output",
             "workspace_file_download",
+            "session_last_updated",
             "session_pinning", "session_import_export", "runtime_diagnostics",
             "context_compaction"
         ]
@@ -951,6 +954,7 @@ async fn list_sessions() -> Result<Json<Vec<SessionRecord>>, (StatusCode, String
         right
             .pinned
             .cmp(&left.pinned)
+            .then_with(|| right.updated_at.cmp(&left.updated_at))
             .then_with(|| right.id.cmp(&left.id))
     });
     Ok(Json(sessions))
@@ -1033,7 +1037,7 @@ async fn update_session(
     if let Some(pinned) = request.pinned {
         session.pinned = pinned;
     }
-    save_session(&session)
+    save_session(&mut session)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     Ok(Json(session))
 }
@@ -1086,13 +1090,14 @@ async fn import_session(
             ));
         }
     }
-    let session = SessionRecord {
+    let mut session = SessionRecord {
         id: new_session_id(),
         title,
+        updated_at: String::new(),
         pinned: false,
         messages: request.messages,
     };
-    save_session(&session)
+    save_session(&mut session)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     Ok(Json(session))
 }
@@ -1450,7 +1455,7 @@ async fn handle_web_socket(mut socket: WebSocket, config: Arc<RwLock<Config>>, s
                         );
                     }
                     session.messages = conversation.clone();
-                    let _ = save_session(&session);
+                    let _ = save_session(&mut session);
                     turn_saved = true;
                 }
                 if socket.send(Message::Text(chunk.into())).await.is_err() {
@@ -1513,6 +1518,7 @@ fn load_session(id: &str) -> SessionRecord {
     let default = SessionRecord {
         id: id.to_owned(),
         title: "New chat".to_owned(),
+        updated_at: String::new(),
         pinned: false,
         messages: Vec::new(),
     };
@@ -1525,11 +1531,12 @@ fn load_session(id: &str) -> SessionRecord {
         .unwrap_or(default)
 }
 
-fn save_session(session: &SessionRecord) -> Result<()> {
+fn save_session(session: &mut SessionRecord) -> Result<()> {
     let path = session_path(&session.id).context("invalid session id")?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
+    session.updated_at = chrono::Local::now().to_rfc3339();
     fs::write(path, serde_json::to_string_pretty(session)?)?;
     Ok(())
 }
@@ -1701,7 +1708,7 @@ function startProcess(command,cwd){$('processStatus').textContent='Starting…';
 $('clearExited').onclick=()=>{let button=$('clearExited');button.disabled=true;fetch('/api/processes',{method:'DELETE'}).then(r=>{if(!r.ok)throw Error('clear failed');return r.json()}).then(data=>{$('processStatus').textContent='Removed '+data.removed+' exited process'+(data.removed===1?'':'es');loadProcesses()}).catch(e=>$('processStatus').textContent='Could not clear: '+e.message).finally(()=>button.disabled=false)};
 processView.addEventListener('click',event=>{const button=event.target.closest('button');if(!button||button.textContent!=='Remove')return;const title=button.closest('.card')?.querySelector('h3')?.textContent||'';const id=title.replace(/^[^ ]+ /,'');if(!id)return;button.disabled=true;fetch('/api/processes/'+encodeURIComponent(id),{method:'DELETE'}).then(loadProcesses).catch(()=>{button.disabled=false;alert('Could not remove process')})});
 const processOutputObserver=new MutationObserver(()=>{processView.querySelectorAll('.diagnostic-output').forEach(output=>{if(output.dataset.copyReady)return;output.dataset.copyReady='1';const copy=document.createElement('button');copy.className='button';copy.type='button';copy.textContent='Copy output';copy.onclick=()=>{const task=navigator.clipboard?navigator.clipboard.writeText(output.textContent||''):Promise.reject();task.then(()=>{copy.textContent='Copied';setTimeout(()=>copy.textContent='Copy output',1200)}).catch(()=>copy.textContent='Copy failed')};output.before(copy)})});processOutputObserver.observe($('processList'),{childList:true,subtree:true});
-function loadSessions(){const q=$('sessionSearch').value.trim();fetch('/api/sessions/search?q='+encodeURIComponent(q)).then(r=>r.json()).then(items=>{$('sessionList').replaceChildren(...items.map(s=>{let row=document.createElement('div');row.style.display='flex';row.style.gap='4px';let b=document.createElement('button');b.textContent=(s.pinned?'★ ':'')+(s.title||s.id);b.title='Open chat';b.style.flex='1';b.onclick=()=>location.href='?session='+encodeURIComponent(s.id);let pin=document.createElement('button');pin.className='button';pin.textContent=s.pinned?'★':'☆';pin.title=s.pinned?'Unpin chat':'Pin chat';pin.onclick=event=>{event.stopPropagation();fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({pinned:!s.pinned})}).then(r=>{if(!r.ok)throw Error('pin failed');return r.json()}).then(loadSessions).catch(()=>alert('Could not update pin'))};let rename=document.createElement('button');rename.className='button';rename.textContent='✎';rename.title='Rename chat';rename.onclick=event=>{event.stopPropagation();let title=prompt('Chat name',s.title||'');if(!title)return;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({title:title})}).then(r=>{if(!r.ok)throw Error('rename failed');return r.json()}).then(loadSessions).catch(()=>alert('Could not rename chat'))};let del=document.createElement('button');del.className='button';del.textContent='×';del.title='Delete chat';del.style.padding='4px 9px';del.onclick=event=>{event.stopPropagation();if(!confirm('Move this chat to the system trash?'))return;del.disabled=true;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'DELETE'}).then(r=>{if(!r.ok)throw Error('delete failed');if(sessionId===s.id)location.href='/';else loadSessions()}).catch(()=>{del.disabled=false;alert('Could not delete this chat')})};row.append(b,pin,rename,del);return row}))}).catch(()=>{})} $('sessionSearch').oninput=loadSessions;
+function loadSessions(){const q=$('sessionSearch').value.trim();fetch('/api/sessions/search?q='+encodeURIComponent(q)).then(r=>r.json()).then(items=>{$('sessionList').replaceChildren(...items.map(s=>{let row=document.createElement('div');row.style.display='flex';row.style.gap='4px';let b=document.createElement('button');b.textContent=(s.pinned?'★ ':'')+(s.title||s.id)+(s.updated_at?' · '+new Date(s.updated_at).toLocaleString():'');b.title='Open chat';b.style.flex='1';b.onclick=()=>location.href='?session='+encodeURIComponent(s.id);let pin=document.createElement('button');pin.className='button';pin.textContent=s.pinned?'★':'☆';pin.title=s.pinned?'Unpin chat':'Pin chat';pin.onclick=event=>{event.stopPropagation();fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({pinned:!s.pinned})}).then(r=>{if(!r.ok)throw Error('pin failed');return r.json()}).then(loadSessions).catch(()=>alert('Could not update pin'))};let rename=document.createElement('button');rename.className='button';rename.textContent='✎';rename.title='Rename chat';rename.onclick=event=>{event.stopPropagation();let title=prompt('Chat name',s.title||'');if(!title)return;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({title:title})}).then(r=>{if(!r.ok)throw Error('rename failed');return r.json()}).then(loadSessions).catch(()=>alert('Could not rename chat'))};let del=document.createElement('button');del.className='button';del.textContent='×';del.title='Delete chat';del.style.padding='4px 9px';del.onclick=event=>{event.stopPropagation();if(!confirm('Move this chat to the system trash?'))return;del.disabled=true;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'DELETE'}).then(r=>{if(!r.ok)throw Error('delete failed');if(sessionId===s.id)location.href='/';else loadSessions()}).catch(()=>{del.disabled=false;alert('Could not delete this chat')})};row.append(b,pin,rename,del);return row}))}).catch(()=>{})} $('sessionSearch').oninput=loadSessions;
 $('newChat').onclick=()=>location.href='/';loadSessions(); $('exportChat').onclick=()=>{if(!sessionId){alert('Send a message before exporting this chat');return}fetch('/api/sessions/'+encodeURIComponent(sessionId)+'/export').then(r=>{if(!r.ok)throw Error('export failed');return r.json()}).then(data=>{let blob=new Blob([data.content],{type:'text/markdown'});let link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=(data.title||sessionId)+'.md';link.click();URL.revokeObjectURL(link.href)}).catch(()=>alert('Could not export chat'))};
 $('exportJson').onclick=()=>{if(!sessionId){alert('Send a message before exporting this chat');return}fetch('/api/sessions/'+encodeURIComponent(sessionId)+'/export').then(r=>{if(!r.ok)throw Error('export failed');return r.json()}).then(data=>{let payload=JSON.stringify({title:data.title,messages:data.messages||[]},null,2);let blob=new Blob([payload],{type:'application/json'});let link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=(data.title||sessionId)+'.json';link.click();URL.revokeObjectURL(link.href)}).catch(()=>alert('Could not export chat'))};
 $('importChat').onclick=()=>$('importFile').click();$('importFile').onchange=()=>{let file=$('importFile').files[0];if(!file)return;file.text().then(text=>{let data=JSON.parse(text);if(!Array.isArray(data.messages))throw Error('JSON export must contain a messages array');return fetch('/api/sessions/import',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({title:data.title,messages:data.messages})})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(session=>{location.href='?session='+encodeURIComponent(session.id)}).catch(e=>alert('Could not import chat: '+e.message)).finally(()=>{$('importFile').value=''})};
@@ -2490,6 +2497,7 @@ mod approval_tests {
         let session = SessionRecord {
             id: "session-1".into(),
             title: "Demo chat".into(),
+            updated_at: String::new(),
             pinned: false,
             messages: vec![
                 json!({"role": "user", "content": "hello"}),

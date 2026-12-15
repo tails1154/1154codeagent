@@ -49,6 +49,8 @@
 - The browser Files view can now download the currently open file.
 - Upload destinations now use millisecond timestamps and collision-safe suffixes
   so same-named files are never silently overwritten.
+- Sessions now record and display their last-updated time, with compatibility
+  defaults for older session files.
 - Added shared HTTP connection and overall request timeouts for model, web, Exa,
   Context.dev, and MCP-related requests.
 - Workspace bootstrap files, identity handling, skills installation, update
