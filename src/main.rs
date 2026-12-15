@@ -159,6 +159,8 @@ struct Config {
     #[serde(default)]
     verified: bool,
     #[serde(default)]
+    bootstrap_started: bool,
+    #[serde(default)]
     mcp_servers: Vec<mcp::ServerConfig>,
 }
 
@@ -266,6 +268,7 @@ fn web(bind: &str) -> Result<()> {
             },
             configured: false,
             verified: false,
+            bootstrap_started: false,
             mcp_servers: Vec::new(),
         }
     };
@@ -578,15 +581,27 @@ async fn handle_web_socket(mut socket: WebSocket, config: Arc<RwLock<Config>>, s
             let _ = socket.send(Message::Text("\0DONE".into())).await;
             continue;
         }
-        let system = match workspace_context(&current_config.workspace) {
-            Ok(value) => value,
-            Err(error) => {
+        if is_bootstrap && current_config.bootstrap_started {
+            let _ = socket.send(Message::Text("\0DONE".into())).await;
+            continue;
+        }
+        if is_bootstrap {
+            let started = if let Ok(mut state) = config.write() {
+                state.bootstrap_started = true;
+                if let Ok(path) = state_dir().map(|directory| directory.join("config.toml")) {
+                    let _ = fs::write(&path, toml::to_string_pretty(&*state).unwrap_or_default());
+                }
+                true
+            } else {
+                false
+            };
+            if !started {
                 let _ = socket
-                    .send(Message::Text(format!("\0ERROR {error}").into()))
+                    .send(Message::Text("\0ERROR config lock poisoned".into()))
                     .await;
                 continue;
             }
-        };
+        }
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<String>();
         let worker_config = current_config.clone();
         let worker_history = conversation.clone();
@@ -596,15 +611,7 @@ async fn handle_web_socket(mut socket: WebSocket, config: Arc<RwLock<Config>>, s
             user_message.clone()
         };
         tokio::task::spawn_blocking(move || {
-            let result = if is_bootstrap {
-                provider_turn_stream(&worker_config, &system, &worker_message, |delta| {
-                    sender
-                        .send(delta.to_owned())
-                        .map_err(|_| anyhow::anyhow!("browser disconnected"))
-                })
-            } else {
-                run_web_agent(&worker_config, &worker_message, worker_history, &sender)
-            };
+            let result = run_web_agent(&worker_config, &worker_message, worker_history, &sender);
             if let Err(error) = result {
                 let _ = sender.send(format!("\0ERROR {error}"));
             } else {
@@ -645,14 +652,11 @@ async fn handle_web_socket(mut socket: WebSocket, config: Arc<RwLock<Config>>, s
                     conversation.push(
                         serde_json::json!({"role":"assistant", "content": response_text.clone()}),
                     );
-                    if is_bootstrap {
+                    if !current_config.workspace.join("BOOTSTRAP.md").exists() {
                         let _ = fs::write(
                             current_config.workspace.join(".bootstrap-complete"),
                             "completed\n",
                         );
-                        let bootstrap = current_config.workspace.join("BOOTSTRAP.md");
-                        let archived = current_config.workspace.join("BOOTSTRAP.completed.md");
-                        let _ = fs::rename(bootstrap, archived);
                     }
                     session.messages = conversation.clone();
                     let _ = save_session(&session);
@@ -778,31 +782,36 @@ nav button{display:block;width:100%;text-align:left;border:0;background:transpar
 @media(max-width:700px){.shell{grid-template-columns:1fr}.side{height:auto;border-right:0;border-bottom:1px solid var(--line);padding:12px;display:flex;align-items:center;gap:10px}.brand{padding:0 8px}.sidefoot{display:none}nav{display:flex;flex:1}nav button{width:auto}.top{padding:0 18px}.view{padding:20px 16px}}
 .msg pre{background:#0a0f1d;border:1px solid var(--line);padding:12px;overflow:auto;border-radius:6px}.msg code{background:#0a0f1d;padding:2px 4px;border-radius:4px}.msg a{color:var(--accent)}
 </style>
-<style>.view.active{overflow:hidden}.chatlog{overflow-y:scroll!important;overflow-x:hidden;flex:1 1 auto;height:0;min-height:0;overscroll-behavior:contain;scrollbar-gutter:stable}</style>
+<style>.view.active{overflow:hidden}.chatlog{overflow-y:scroll!important;overflow-x:hidden;flex:1 1 auto;height:0;min-height:0;overscroll-behavior:contain;scrollbar-gutter:stable}.tool-event{font-style:normal;padding-left:4px;color:#7dd3fc}.tool-event:before{content:'↳ ';color:#91a0bd}</style>
 <div class="shell"><aside class="side"><div class="brand" id="agentBrand">Tails<span>Code</span></div><nav><button id="chatTab" class="active">Chat</button><button id="settingsTab">Settings</button></nav><button id="newChat" class="button">+ New chat</button><div id="sessionList" class="sessionList"></div><div class="sidefoot">Local agent workspace</div></aside>
 <main class="main"><header class="top"><h1 id="title">Chat</h1><div class="pill"><i class="dot"></i><span id="connection">connecting</span></div></header>
 <section id="chatView" class="view active"><div id="log" class="chatlog"></div><form id="chatForm" class="composer"><button id="attach" class="button attach" type="button" title="Attach a file">+</button><input id="file" type="file" hidden><input id="message" autofocus autocomplete="off" placeholder="Ask TailsCode to do something"><button class="button">Send</button></form></section>
 <section id="settingsView" class="view"><div class="settings"><div class="card"><h2>Agent connection</h2><p class="hint">Save the provider and model, then test the connection. Chat unlocks only after the provider answers OK.</p><div class="field"><label for="agentName">Agent ID</label><input id="agentName"></div><div class="field"><label for="provider">Provider</label><select id="provider"><option value="llama-server">llama-server</option><option value="codex-app-server">Codex app-server</option></select></div><div class="field"><label for="baseUrl">llama-server URL</label><input id="baseUrl" placeholder="http://127.0.0.1:8080/v1"></div><div class="field"><label for="model">Model</label><input id="model" list="models" placeholder="gpt-5.6-luna or local model id"><datalist id="models"></datalist></div><div class="field"><label for="security">Security profile</label><select id="security"><option value="standard">Standard</option><option value="hardened">Hardened</option><option value="allow_all">Allow All (rm -rf still goes to trash)</option></select></div><div class="field"><label for="mcpServers">MCP servers (JSON)</label><textarea id="mcpServers" spellcheck="false">[]</textarea></div><div class="actions"><button id="save" class="button" type="button">Save settings</button><button id="test" class="button" type="button">Test connection</button><span id="saved" class="saved"></span></div></div><div class="card"><h2>Runtime</h2><p class="hint">The browser server is running locally. Provider turns, tools, memory, and the trust boundary are handled by the TailsCode process.</p><button id="back" class="button" type="button">Back to chat</button></div></div></section></main></div>
 <script>
-const $=id=>document.getElementById(id),log=$('log'),input=$('message');let current=null,reasoning=null,busy=false,statusLine=null,configured=false,agentDisplay='TailsCode';const sessionId=new URLSearchParams(location.search).get('session');
-function setAgentDisplay(name){agentDisplay=(name||'TailsCode').trim()||'TailsCode';$('agentBrand').textContent=agentDisplay;$('message').placeholder='Ask '+agentDisplay+' to do something';document.title=agentDisplay;$('title').textContent=agentDisplay+' — Chat'}
+const $=id=>document.getElementById(id),log=$('log'),input=$('message');let current=null,reasoning=null,busy=false,statusLine=null,configured=false,bootstrapStarted=false,agentDisplay='TailsCode';const sessionId=new URLSearchParams(location.search).get('session');
+function setAgentDisplay(name){agentDisplay=(name||'TailsCode').trim()||'TailsCode';$('agentBrand').textContent=agentDisplay;$('message').placeholder='Ask '+agentDisplay+' to do something';document.title=agentDisplay;document.querySelectorAll('.msg.agent .who').forEach(x=>x.textContent=agentDisplay);$('title').textContent=agentDisplay+' — Chat'}
+const mcpField=$('mcpServers').parentElement,mcpInput=$('mcpServers'),mcpList=document.createElement('div'),addMcp=document.createElement('button');mcpInput.style.display='none';mcpList.id='mcpList';mcpList.style.display='grid';mcpList.style.gap='8px';addMcp.className='button';addMcp.type='button';addMcp.textContent='Add MCP server';mcpField.append(mcpList,addMcp);
+function renderMcp(items){mcpList.replaceChildren(...(items||[]).map(server=>{const row=document.createElement('div');row.className='mcp-row';row.style.display='grid';row.style.gridTemplateColumns='1fr 2fr 1fr auto auto';row.style.gap='6px';const name=document.createElement('input');name.placeholder='name';name.value=server.name||'';const command=document.createElement('input');command.placeholder='command';command.value=server.command||'';const args=document.createElement('input');args.placeholder='args (comma separated)';args.value=(server.args||[]).join(', ');const enabled=document.createElement('input');enabled.type='checkbox';enabled.checked=server.enabled!==false;const remove=document.createElement('button');remove.className='button';remove.type='button';remove.textContent='×';remove.onclick=()=>row.remove();row.append(name,command,args,enabled,remove);return row}));}
+function collectMcp(){return [...mcpList.querySelectorAll('.mcp-row')].map(row=>{const fields=row.querySelectorAll('input');return {name:fields[0].value.trim(),command:fields[1].value.trim(),args:fields[2].value.split(',').map(x=>x.trim()).filter(Boolean),enabled:fields[3].checked}}).filter(x=>x.name&&x.command)}addMcp.onclick=()=>renderMcp([...collectMcp(),{name:'',command:'',args:[],enabled:true}]);renderMcp([]);
 function renderMarkdown(value){let h=value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');h=h.replace(/```([\s\S]*?)```/g,'<pre><code>$1</code></pre>');h=h.replace(/^### (.*)$/gm,'<h3>$1</h3>').replace(/^## (.*)$/gm,'<h2>$1</h2>').replace(/^# (.*)$/gm,'<h1>$1</h1>');h=h.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/\*([^*]+)\*/g,'<em>$1</em>').replace(/\n/g,'<br>');return h}
 function atBottom(){return log.scrollHeight-log.scrollTop-log.clientHeight<80}function follow(wasBottom){if(wasBottom)log.scrollTop=log.scrollHeight}
 function line(kind,text){const wasBottom=atBottom();const e=document.createElement('div');e.className='msg '+kind;const who=document.createElement('div');who.className='who';who.textContent=kind==='you'?'You':agentDisplay;e.append(who);const body=document.createElement('div');body.dataset.raw=text;body.innerHTML=renderMarkdown(text);e.append(body);log.append(e);follow(wasBottom);return body}
 function status(text){const wasBottom=atBottom();if(!statusLine){statusLine=document.createElement('div');log.append(statusLine)}statusLine.className='status active';statusLine.textContent=text;follow(wasBottom)}
-const ws=new WebSocket(`ws://${location.host}/ws${sessionId?'?session='+encodeURIComponent(sessionId):''}`);ws.onopen=()=>{$('connection').textContent='connected';if(configured)ws.send('\0BOOTSTRAP')};ws.onclose=()=>{$('connection').textContent='offline'};
+const loaderStatus=status;status=function(text){if(/^(running|tool|approval)\b/.test(text)){const wasBottom=atBottom();const event=document.createElement('div');event.className='status tool-event';event.textContent=text;log.append(event);statusLine=null;follow(wasBottom);return}loaderStatus(text)};
+const ws=new WebSocket(`ws://${location.host}/ws${sessionId?'?session='+encodeURIComponent(sessionId):''}`);ws.onopen=()=>{$('connection').textContent='connected';if(configured&&!bootstrapStarted)ws.send('\0BOOTSTRAP')};ws.onclose=()=>{$('connection').textContent='offline'};
 ws.onmessage=e=>{let x=e.data;if(x.startsWith('\0HISTORY ')){try{JSON.parse(x.slice(9)).forEach(m=>line(m.role==='user'?'you':'agent',m.content||''))}catch(_){}return}if(x.startsWith('\0STATUS ')){status(x.slice(8));return}if(x.startsWith('\0REASONING ')){if(!reasoning){reasoning=line('status','Reasoning: ')}reasoning.dataset.raw+=x.slice(11);reasoning.innerHTML=renderMarkdown(reasoning.dataset.raw);return}if(x==='\0DONE'){if(statusLine){statusLine.className='status';statusLine.textContent='';}current=null;reasoning=null;busy=false;input.disabled=false;loadSessions();return}if(x.startsWith('\0ERROR ')){status(x.slice(7));statusLine.className='status';current=null;reasoning=null;busy=false;input.disabled=false;return}if(!current)current=line('agent','');const wasBottom=atBottom();current.dataset.raw+=x;current.innerHTML=renderMarkdown(current.dataset.raw);follow(wasBottom)};
 $('chatForm').onsubmit=e=>{e.preventDefault();let x=input.value.trim();if(!x||ws.readyState!==1||busy)return;line('you',x);ws.send(x);input.value='';busy=true;input.disabled=true};
 $('attach').onclick=()=>$('file').click();$('file').onchange=()=>{let file=$('file').files[0];if(!file)return;let data=new FormData();data.append('file',file);status('Uploading '+file.name+'...');fetch('/api/upload',{method:'POST',body:data}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(x=>status('Uploaded '+x.uploaded.join(', '))).catch(e=>status('Upload failed: '+e.message))};
-function show(which){$('chatView').classList.toggle('active',which==='chat');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?'Chat':'Settings';if(which==='chat')input.focus()}
+function show(which){$('chatView').classList.toggle('active',which==='chat');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?agentDisplay+' — Chat':'Settings';if(which==='chat')input.focus()}
 $('chatTab').onclick=()=>show('chat');$('settingsTab').onclick=()=>show('settings');$('back').onclick=()=>show('chat');
 function loadSessions(){fetch('/api/sessions').then(r=>r.json()).then(items=>{$('sessionList').replaceChildren(...items.map(s=>{let b=document.createElement('button');b.textContent=s.title||s.id;b.onclick=()=>location.href='?session='+encodeURIComponent(s.id);return b}))}).catch(()=>{})}
 $('newChat').onclick=()=>location.href='/';loadSessions();
 function loadModels(){fetch('/api/models').then(r=>r.json()).then(items=>{$('models').replaceChildren(...items.map(x=>{let o=document.createElement('option');o.value=x;return o}))}).catch(()=>{})}
 $('provider').onchange=loadModels;loadModels();
-fetch('/api/config').then(r=>r.json()).then(c=>{setAgentDisplay(c.agent_name);$('agentName').value=c.agent_name;$('provider').value=c.model.provider;$('baseUrl').value=c.model.base_url;$('model').value=c.model.model;$('security').value=c.security;$('mcpServers').value=JSON.stringify(c.mcp_servers||[],null,2);configured=c.configured&&c.verified;if(!configured){show('settings');status('Finish provider setup, save settings, then test the connection')}else if(ws.readyState===1)ws.send('\0BOOTSTRAP')});
+fetch('/api/config').then(r=>r.json()).then(c=>{setAgentDisplay(c.agent_name);bootstrapStarted=!!c.bootstrap_started;$('agentName').value=c.agent_name;$('provider').value=c.model.provider;$('baseUrl').value=c.model.base_url;$('model').value=c.model.model;$('security').value=c.security;$('mcpServers').value=JSON.stringify(c.mcp_servers||[],null,2);configured=c.configured&&c.verified;if(!configured){show('settings');status('Finish provider setup, save settings, then test the connection')}else if(ws.readyState===1&&!bootstrapStarted)ws.send('\0BOOTSTRAP')});
 $('save').onclick=()=>{let mcp;try{mcp=JSON.parse($('mcpServers').value||'[]');if(!Array.isArray(mcp))throw Error('MCP servers must be a JSON array')}catch(e){$('saved').textContent=e.message;return}fetch('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({agent_name:$('agentName').value,provider:$('provider').value,base_url:$('baseUrl').value,model:$('model').value,security:$('security').value,mcp_servers:mcp})}).then(r=>{if(!r.ok)throw Error('save failed');return r.json()}).then(()=>{setAgentDisplay($('agentName').value);configured=false;$('saved').textContent='Saved. Test connection next.';setTimeout(()=>$('saved').textContent='',2200)}).catch(e=>$('saved').textContent=e.message)};
 $('test').onclick=()=>{ $('test').disabled=true;$('saved').textContent='Testing...';fetch('/api/test',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>{configured=true;$('saved').textContent='Verified OK';if(ws.readyState===1)ws.send('\0BOOTSTRAP')}).catch(e=>$('saved').textContent='Test failed: '+e.message).finally(()=>$('test').disabled=false)};
+fetch('/api/config').then(r=>r.json()).then(c=>renderMcp(c.mcp_servers||[]));$('save').addEventListener('click',()=>{mcpInput.value=JSON.stringify(collectMcp())},true);
 </script>"##;
 
 fn request_model_stream<F>(
@@ -1124,6 +1133,42 @@ where
         }
         let value: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
         let method = value["method"].as_str().unwrap_or("");
+        if method == "item/commandExecution/requestApproval"
+            || method == "item/fileChange/requestApproval"
+        {
+            let decision = codex_approval_decision(config, method, &value["params"]);
+            on_status(&format!("\0STATUS approval {decision}"))?;
+            send(
+                &mut input,
+                serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": value["id"].clone(),
+                    "result": { "decision": decision }
+                }),
+            )?;
+            continue;
+        }
+        if method == "item/permissions/requestApproval" {
+            let permissions = match config.security {
+                SecurityProfile::AllowAll => value["params"]["permissions"].clone(),
+                SecurityProfile::Standard | SecurityProfile::Hardened => json!({}),
+            };
+            let scope = if matches!(config.security, SecurityProfile::AllowAll) {
+                "session"
+            } else {
+                "turn"
+            };
+            on_status("\0STATUS approval permissions")?;
+            send(
+                &mut input,
+                serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": value["id"].clone(),
+                    "result": { "scope": scope, "permissions": permissions }
+                }),
+            )?;
+            continue;
+        }
         if method == "item/tool/call" {
             let namespace = value["params"]["namespace"].as_str().unwrap_or("");
             let tool = value["params"]["tool"].as_str().unwrap_or("");
@@ -1187,6 +1232,107 @@ where
         anyhow::bail!("Codex app-server returned no assistant text");
     }
     Ok(response)
+}
+
+fn codex_approval_decision(
+    config: &Config,
+    method: &str,
+    params: &serde_json::Value,
+) -> &'static str {
+    if matches!(config.security, SecurityProfile::Hardened) {
+        return "decline";
+    }
+    if method == "item/commandExecution/requestApproval" {
+        if let Some(command) = params["command"].as_str()
+            && matches!(
+                policy::check_shell_command(command),
+                policy::ShellDecision::RedirectToTrash { .. }
+            )
+        {
+            return "decline";
+        }
+        if matches!(config.security, SecurityProfile::Standard) {
+            if let Some(cwd) = params["cwd"].as_str()
+                && !Path::new(cwd).starts_with(&config.workspace)
+            {
+                return "decline";
+            }
+        }
+    }
+    "accept"
+}
+
+#[cfg(test)]
+mod approval_tests {
+    use super::*;
+
+    fn config(security: SecurityProfile) -> Config {
+        Config {
+            agent_name: "test".into(),
+            workspace: PathBuf::from("/tmp/tailscode-test"),
+            security,
+            model: ModelConfig {
+                provider: ProviderKind::CodexAppServer,
+                base_url: String::new(),
+                model: "default".into(),
+            },
+            configured: true,
+            verified: true,
+            bootstrap_started: false,
+            mcp_servers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn approval_profiles_preserve_rm_rf_guard() {
+        let params = json!({"command": "rm -rf build", "cwd": "/tmp/tailscode-test"});
+        assert_eq!(
+            codex_approval_decision(
+                &config(SecurityProfile::Standard),
+                "item/commandExecution/requestApproval",
+                &params
+            ),
+            "decline"
+        );
+        assert_eq!(
+            codex_approval_decision(
+                &config(SecurityProfile::AllowAll),
+                "item/commandExecution/requestApproval",
+                &params
+            ),
+            "decline"
+        );
+        assert_eq!(
+            codex_approval_decision(
+                &config(SecurityProfile::Hardened),
+                "item/commandExecution/requestApproval",
+                &json!({})
+            ),
+            "decline"
+        );
+    }
+
+    #[test]
+    fn standard_profile_keeps_commands_in_workspace() {
+        let inside = json!({"command": "cargo test", "cwd": "/tmp/tailscode-test"});
+        let outside = json!({"command": "cargo test", "cwd": "/tmp"});
+        assert_eq!(
+            codex_approval_decision(
+                &config(SecurityProfile::Standard),
+                "item/commandExecution/requestApproval",
+                &inside
+            ),
+            "accept"
+        );
+        assert_eq!(
+            codex_approval_decision(
+                &config(SecurityProfile::Standard),
+                "item/commandExecution/requestApproval",
+                &outside
+            ),
+            "decline"
+        );
+    }
 }
 
 fn wait_for_response<R: std::io::BufRead>(reader: &mut R, id: u64) -> Result<serde_json::Value> {
@@ -2086,7 +2232,13 @@ fn setup(args: SetupArgs) -> Result<()> {
         .model
         .unwrap_or_else(|| prompt_model(provider, &llama_url));
     let workspace = args.workspace.unwrap_or_else(|| state.join("workspace"));
-    let security = args.security.unwrap_or(SecurityProfile::Standard);
+    let security = args.security.unwrap_or_else(|| {
+        if interactive {
+            prompt_security()
+        } else {
+            SecurityProfile::Standard
+        }
+    });
 
     fs::create_dir_all(&workspace)
         .with_context(|| format!("creating workspace {}", workspace.display()))?;
@@ -2102,6 +2254,7 @@ fn setup(args: SetupArgs) -> Result<()> {
         security,
         configured: true,
         verified: false,
+        bootstrap_started: false,
         mcp_servers: Vec::new(),
         model: ModelConfig {
             provider,
@@ -2444,6 +2597,23 @@ fn prompt_provider() -> ProviderKind {
     {
         "codex-app-server" => ProviderKind::CodexAppServer,
         _ => ProviderKind::LlamaServer,
+    }
+}
+
+fn prompt_security() -> SecurityProfile {
+    match select_option(
+        "Choose the agent permission mode",
+        &[
+            "Standard — workspace writes and normal commands".to_owned(),
+            "Hardened — decline Codex approvals".to_owned(),
+            "Allow All — accept permissions except rm -rf, which goes to trash".to_owned(),
+        ],
+    )
+    .as_str()
+    {
+        value if value.starts_with("Hardened") => SecurityProfile::Hardened,
+        value if value.starts_with("Allow All") => SecurityProfile::AllowAll,
+        _ => SecurityProfile::Standard,
     }
 }
 
