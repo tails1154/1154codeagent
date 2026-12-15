@@ -93,6 +93,8 @@ The Files view provides symlink-aware workspace navigation, bounded previews,
 in-browser editing, and trash actions through dedicated file APIs.
 File saves use revision checks and reject stale edits instead of silently
 overwriting newer changes.
+The Capabilities view shows the live provider, registered tools, MCP tools, and
+feature flags rather than assuming integrations are available.
 
 ## Commands
 
