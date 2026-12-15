@@ -555,6 +555,14 @@ description = "Echo updated input"
             toml::from_str(&fs::read_to_string(bundle.join("plugin.toml")).unwrap()).unwrap();
         validate_manifest(&manifest).unwrap();
         assert!(bundle.join("plugin.sh").is_file());
+        install(&bundle, temp.path()).unwrap();
+        let output = call(
+            temp.path(),
+            "plugin__starter__hello",
+            &json!({"name": "Tester"}),
+        )
+        .unwrap();
+        assert!(output.contains("Hello Tester"));
         assert!(init(temp.path(), "starter", "again").is_err());
     }
 
