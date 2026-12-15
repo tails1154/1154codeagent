@@ -100,6 +100,7 @@ Each invocation is bounded to two minutes and output is capped at 1 MiB.
 Use `tailscode plugins test NAME TOOL --arguments '{"key":"value"}'` to
 exercise a tool directly; the browser/API equivalent is
 `POST /api/plugins/test`.
+Installed plugin cards also include a browser “Test tool” action.
 
 ## Workspace and memory
 

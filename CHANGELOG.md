@@ -19,6 +19,7 @@
   preserving the existing bundle if the replacement cannot be installed.
 - Added direct plugin tool testing through the CLI and `/api/plugins/test`,
   with explicit JSON arguments and untrusted-result labeling.
+- Added a browser “Test tool” action to installed plugin cards.
 - Browser chat with WebSocket streaming, Markdown rendering, reasoning and
   tool activity, loaders, multiline input, file uploads, and agent-name labels.
 - Interrupted WebSocket turns are checkpointed into the current session instead
