@@ -66,6 +66,7 @@
 - Provider-native Codex tools remain disabled so TailsCode controls execution.
 - Multipart uploads enforce a 100 MiB aggregate request cap in addition to the
   20 MiB per-file limit.
+- Browser uploads now show percentage progress while transferring.
 
 ### Maintenance
 
