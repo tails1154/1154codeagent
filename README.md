@@ -92,7 +92,7 @@ integrations and service monitoring.
 The browser reconnects automatically after a short-lived WebSocket drop, with
 bounded retries. Keyboard shortcuts include `Ctrl/Cmd-K` for Chat,
 `Ctrl/Cmd-Shift-M` for Memory, `Ctrl/Cmd-Shift-P` for Processes, and
-`Ctrl/Cmd-,` for Settings.
+`Ctrl/Cmd-,` for Settings. Escape cancels an active chat stream.
 
 External HTTP calls use a 10-second connection limit and a 15-minute overall
 request limit, preventing dead endpoints from holding an agent turn forever.
