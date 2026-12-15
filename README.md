@@ -90,6 +90,8 @@ already-finished child. The UI retains a bounded 64 KiB output tail per process
 so refreshes do not lose recent diagnostics without allowing runaway memory use.
 It also provides a Clear exited action that cannot remove running processes.
 Output panels include a Copy output action for the retained diagnostic tail.
+Persistent-process output is forwarded in partial chunks, including output that
+has not ended in a newline, so interactive progress does not appear stalled.
 
 The local server exposes `/api/health`, `/api/capabilities`, redacted
 `/api/diagnostics`, `/api/memory/*`, and `/api/processes*` endpoints for local

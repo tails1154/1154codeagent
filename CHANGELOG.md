@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- Persistent process output now forwards partial chunks immediately instead of
+  waiting for a newline, keeping progress and interactive programs responsive.
+
 ### Added
 
 - Browser chat with WebSocket streaming, Markdown rendering, reasoning and

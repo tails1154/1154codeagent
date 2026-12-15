@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use std::{
     collections::HashMap,
-    io::{BufRead, BufReader, Write},
+    io::Write,
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
     sync::mpsc::{self, Receiver},
@@ -165,15 +165,18 @@ fn collect_output(session: &mut ProcessSession) -> String {
     output
 }
 
-fn spawn_reader<R>(label: &'static str, stream: R, sender: mpsc::Sender<String>)
+fn spawn_reader<R>(label: &'static str, mut stream: R, sender: mpsc::Sender<String>)
 where
     R: std::io::Read + Send + 'static,
 {
     thread::spawn(move || {
-        for line in BufReader::new(stream).lines() {
-            match line {
-                Ok(line) => {
-                    let _ = sender.send(format!("{label}: {line}\n"));
+        let mut buffer = [0_u8; 4096];
+        loop {
+            match stream.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(bytes) => {
+                    let text = String::from_utf8_lossy(&buffer[..bytes]);
+                    let _ = sender.send(format!("{label}: {text}"));
                 }
                 Err(error) => {
                     let _ = sender.send(format!("{label} read error: {error}\n"));
@@ -224,5 +227,24 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(25));
         assert_eq!(manager.clear_exited(), 1);
         assert_eq!(manager.len(), 0);
+    }
+
+    #[test]
+    fn process_output_forwards_partial_chunks_without_waiting_for_newline() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let mut manager = ProcessManager::new();
+        let id = manager
+            .start("printf partial; sleep 1", directory.path())
+            .unwrap();
+        let mut output = String::new();
+        for _ in 0..20 {
+            output.push_str(&manager.poll(&id));
+            if output.contains("partial") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(output.contains("stdout: partial"), "output was: {output}");
+        manager.terminate(&id).unwrap();
     }
 }

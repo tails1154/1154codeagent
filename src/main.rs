@@ -420,6 +420,7 @@ async fn get_capabilities(
             "web_shell_view",
             "shell_history",
             "browser_interactive_process_start",
+            "partial_process_output_streaming",
             "clear_exited_processes",
             "copy_process_output",
             "workspace_file_download",
