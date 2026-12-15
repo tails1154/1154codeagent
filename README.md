@@ -94,6 +94,9 @@ bounded retries. Keyboard shortcuts include `Ctrl/Cmd-K` for Chat,
 `Ctrl/Cmd-Shift-M` for Memory, `Ctrl/Cmd-Shift-P` for Processes, and
 `Ctrl/Cmd-,` for Settings.
 
+External HTTP calls use a 10-second connection limit and a 15-minute overall
+request limit, preventing dead endpoints from holding an agent turn forever.
+
 The Skills view lists installed skill manifests and can install a local skill
 directory when it contains `SKILL.md`; existing skills are never overwritten.
 The Files view provides symlink-aware workspace navigation, bounded previews,

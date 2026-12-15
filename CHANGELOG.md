@@ -44,6 +44,8 @@
   keyboard recall.
 - Added a Clear exited action for cleaning completed interactive processes in
   one step without affecting running children.
+- Added shared HTTP connection and overall request timeouts for model, web, Exa,
+  Context.dev, and MCP-related requests.
 - Workspace bootstrap files, identity handling, skills installation, update
   and uninstall commands, GitHub templates, CI, and project documentation.
 

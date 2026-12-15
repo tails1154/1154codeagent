@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::time::Duration;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ServerConfig {
@@ -140,7 +141,11 @@ fn remote_request(session: &mut RemoteSession, value: Value) -> Result<Value> {
 fn remote_initialize(server: &ServerConfig) -> Result<RemoteSession> {
     let url = server.url.clone().context("remote MCP server has no URL")?;
     let mut session = RemoteSession {
-        client: Client::new(),
+        client: Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(900))
+            .build()
+            .context("building remote MCP HTTP client")?,
         url,
         session_id: None,
     };

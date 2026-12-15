@@ -35,6 +35,7 @@ use std::{
         Arc, Mutex, OnceLock, RwLock,
         mpsc::{self, Receiver, TryRecvError},
     },
+    time::Duration,
 };
 
 mod mcp;
@@ -404,6 +405,7 @@ async fn get_capabilities(
             "streaming", "reasoning_events", "markdown", "uploads", "sessions",
             "streaming_session_checkpoint",
             "stream_cancel",
+            "bounded_http_timeouts",
             "memory", "memory_ui", "mcp", "persistent_processes", "process_controls",
             "mcp_server_testing",
             "browser_reconnect", "keyboard_navigation",
@@ -1584,7 +1586,7 @@ fn generate_session_title(config: &Config, user_message: &str, response: &str) -
                 "{}/chat/completions",
                 config.model.base_url.trim_end_matches('/')
             );
-            let value: serde_json::Value = reqwest::blocking::Client::new()
+            let value: serde_json::Value = http_client()?
                 .post(endpoint)
                 .json(&serde_json::json!({
                     "model": config.model.model,
@@ -1722,7 +1724,7 @@ where
         ],
         "stream": true,
     });
-    let response = reqwest::blocking::Client::new()
+    let response = http_client()?
         .post(&endpoint)
         .json(&body)
         .send()
@@ -1754,6 +1756,14 @@ where
         anyhow::bail!("llama-server returned no assistant text");
     }
     Ok(content)
+}
+
+fn http_client() -> Result<reqwest::blocking::Client> {
+    reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(900))
+        .build()
+        .context("building HTTP client")
 }
 
 fn provider_turn(config: &Config, system: &str, message: &str) -> Result<String> {
@@ -2582,7 +2592,7 @@ fn maybe_compact_messages(config: &Config, messages: &mut Vec<serde_json::Value>
         ],
         "stream": false
     });
-    let response: serde_json::Value = reqwest::blocking::Client::new()
+    let response: serde_json::Value = http_client()?
         .post(summary_endpoint)
         .json(&body)
         .send()
@@ -2786,7 +2796,7 @@ fn exa_search(args: &serde_json::Value) -> Result<String> {
     if let Some(domains) = domains {
         body["includeDomains"] = json!(domains);
     }
-    let response: serde_json::Value = reqwest::blocking::Client::new()
+    let response: serde_json::Value = http_client()?
         .post("https://api.exa.ai/search")
         .header("x-api-key", key)
         .json(&body)
@@ -2800,7 +2810,7 @@ fn exa_search(args: &serde_json::Value) -> Result<String> {
 }
 
 fn context_dev_request(path: &str, body: serde_json::Value) -> Result<String> {
-    let mut request = reqwest::blocking::Client::new()
+    let mut request = http_client()?
         .post(format!("https://api.context.dev/v1/{path}"))
         .json(&body);
     if let Ok(key) = std::env::var("CONTEXT_DEV_API_KEY") {
@@ -3100,7 +3110,7 @@ fn request_agent_completion(
         "tool_choice": "auto",
         "stream": false,
     });
-    reqwest::blocking::Client::new()
+    http_client()?
         .post(endpoint)
         .json(&body)
         .send()
@@ -3275,7 +3285,7 @@ fn execute_agent_tool(
             let url = args["url"]
                 .as_str()
                 .context("web_fetch.url must be a string")?;
-            let response = reqwest::blocking::Client::new()
+            let response = http_client()?
                 .get(url)
                 .header("User-Agent", "tailscode/0.1")
                 .send()
