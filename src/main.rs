@@ -139,6 +139,8 @@ struct Config {
     model: ModelConfig,
     #[serde(default)]
     configured: bool,
+    #[serde(default)]
+    verified: bool,
 }
 
 enum StreamEvent {
@@ -153,6 +155,11 @@ struct ConfigUpdate {
     base_url: Option<String>,
     model: Option<String>,
     security: Option<SecurityProfile>,
+}
+
+#[derive(Deserialize)]
+struct TestRequest {
+    prompt: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -224,6 +231,7 @@ fn web(bind: &str) -> Result<()> {
                 model: "gpt-5.6-luna".to_owned(),
             },
             configured: false,
+            verified: false,
         }
     };
     config.configured = config_path.exists();
@@ -241,6 +249,8 @@ fn web(bind: &str) -> Result<()> {
             .route("/", get(web_index))
             .route("/ws", get(web_socket))
             .route("/api/config", get(get_config).post(update_config))
+            .route("/api/models", get(get_models))
+            .route("/api/test", axum::routing::post(test_provider))
             .with_state(config);
         let listener = tokio::net::TcpListener::bind(address).await?;
         axum::serve(listener, app)
@@ -301,6 +311,7 @@ async fn update_config(
         config.security = value;
     }
     config.configured = true;
+    config.verified = false;
     initialize_workspace(&config.workspace).map_err(|error| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -319,6 +330,83 @@ async fn update_config(
     Ok(Json(config.clone()))
 }
 
+async fn get_models(
+    State(config): State<Arc<RwLock<Config>>>,
+) -> Result<Json<Vec<String>>, (StatusCode, String)> {
+    let config = cloned_config(&config).ok_or((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "config lock poisoned".to_owned(),
+    ))?;
+    let models = match config.model.provider {
+        ProviderKind::CodexAppServer => discover_codex_models(),
+        ProviderKind::LlamaServer => {
+            let endpoint = format!("{}/models", config.model.base_url.trim_end_matches('/'));
+            reqwest::blocking::get(endpoint)
+                .ok()
+                .and_then(|response| response.json::<serde_json::Value>().ok())
+                .and_then(|value| value["data"].as_array().cloned())
+                .map(|items| {
+                    items
+                        .into_iter()
+                        .filter_map(|item| item["id"].as_str().map(ToOwned::to_owned))
+                        .collect()
+                })
+                .unwrap_or_else(|| vec!["local-model".to_owned()])
+        }
+    };
+    Ok(Json(models))
+}
+
+async fn test_provider(
+    State(config): State<Arc<RwLock<Config>>>,
+    Json(request): Json<TestRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let current = cloned_config(&config).ok_or((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "config lock poisoned".to_owned(),
+    ))?;
+    let prompt = request
+        .prompt
+        .unwrap_or_else(|| "Reply with exactly OK and nothing else.".to_owned());
+    let result = tokio::task::spawn_blocking(move || {
+        provider_turn(
+            &current,
+            "You are testing the TailsCode provider connection. Do not use tools.",
+            &prompt,
+        )
+    })
+    .await
+    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+    .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    if result.trim() != "OK"
+        && !result
+            .split_whitespace()
+            .any(|word| word.eq_ignore_ascii_case("OK"))
+    {
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            format!("provider did not answer OK: {result}"),
+        ));
+    }
+    let mut updated = config.write().map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "config lock poisoned".to_owned(),
+        )
+    })?;
+    updated.verified = true;
+    let path = state_dir()
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .join("config.toml");
+    fs::write(
+        path,
+        toml::to_string_pretty(&*updated)
+            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?,
+    )
+    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    Ok(Json(serde_json::json!({"ok": true, "response": result})))
+}
+
 async fn handle_web_socket(mut socket: WebSocket, config: Arc<RwLock<Config>>) {
     while let Some(Ok(Message::Text(message))) = socket.recv().await {
         let user_message = message.to_string();
@@ -329,7 +417,7 @@ async fn handle_web_socket(mut socket: WebSocket, config: Arc<RwLock<Config>>) {
             continue;
         };
         let is_bootstrap = user_message == "\0BOOTSTRAP";
-        if !current_config.configured {
+        if !current_config.configured || !current_config.verified {
             let _ = socket
                 .send(Message::Text(
                     "\0ERROR Configure the provider in Settings first".into(),
@@ -441,7 +529,7 @@ nav button{display:block;width:100%;text-align:left;border:0;background:transpar
 <div class="shell"><aside class="side"><div class="brand">Tails<span>Code</span></div><nav><button id="chatTab" class="active">Chat</button><button id="settingsTab">Settings</button></nav><div class="sidefoot">Local agent workspace</div></aside>
 <main class="main"><header class="top"><h1 id="title">Chat</h1><div class="pill"><i class="dot"></i><span id="connection">connecting</span></div></header>
 <section id="chatView" class="view active"><div id="log" class="chatlog"></div><form id="chatForm" class="composer"><input id="message" autofocus autocomplete="off" placeholder="Ask TailsCode to do something"><button class="button">Send</button></form></section>
-<section id="settingsView" class="view"><div class="settings"><div class="card"><h2>Agent connection</h2><p class="hint">These settings are saved to ~/.tailscode/config.toml and take effect on the next turn.</p><div class="field"><label for="agentName">Agent ID</label><input id="agentName"></div><div class="field"><label for="provider">Provider</label><select id="provider"><option value="llama-server">llama-server</option><option value="codex-app-server">Codex app-server</option></select></div><div class="field"><label for="baseUrl">llama-server URL</label><input id="baseUrl" placeholder="http://127.0.0.1:8080/v1"></div><div class="field"><label for="model">Model</label><input id="model" placeholder="gpt-5.6-luna or local model id"></div><div class="field"><label for="security">Security profile</label><select id="security"><option value="standard">Standard</option><option value="hardened">Hardened</option><option value="allow_all">Allow All (rm -rf still goes to trash)</option></select></div><div class="actions"><button id="save" class="button" type="button">Save settings</button><span id="saved" class="saved"></span></div></div><div class="card"><h2>Runtime</h2><p class="hint">The browser server is running locally. Provider turns, tools, memory, and the trust boundary are handled by the TailsCode process.</p><button id="back" class="button" type="button">Back to chat</button></div></div></section></main></div>
+<section id="settingsView" class="view"><div class="settings"><div class="card"><h2>Agent connection</h2><p class="hint">Save the provider and model, then test the connection. Chat unlocks only after the provider answers OK.</p><div class="field"><label for="agentName">Agent ID</label><input id="agentName"></div><div class="field"><label for="provider">Provider</label><select id="provider"><option value="llama-server">llama-server</option><option value="codex-app-server">Codex app-server</option></select></div><div class="field"><label for="baseUrl">llama-server URL</label><input id="baseUrl" placeholder="http://127.0.0.1:8080/v1"></div><div class="field"><label for="model">Model</label><input id="model" list="models" placeholder="gpt-5.6-luna or local model id"><datalist id="models"></datalist></div><div class="field"><label for="security">Security profile</label><select id="security"><option value="standard">Standard</option><option value="hardened">Hardened</option><option value="allow_all">Allow All (rm -rf still goes to trash)</option></select></div><div class="actions"><button id="save" class="button" type="button">Save settings</button><button id="test" class="button" type="button">Test connection</button><span id="saved" class="saved"></span></div></div><div class="card"><h2>Runtime</h2><p class="hint">The browser server is running locally. Provider turns, tools, memory, and the trust boundary are handled by the TailsCode process.</p><button id="back" class="button" type="button">Back to chat</button></div></div></section></main></div>
 <script>
 const $=id=>document.getElementById(id),log=$('log'),input=$('message');let current=null,reasoning=null,busy=false,statusLine=null,configured=false;
 function line(kind,text){const e=document.createElement('div');e.className='msg '+kind;const who=document.createElement('div');who.className='who';who.textContent=kind==='you'?'You':'TailsCode';e.append(who);const body=document.createElement('div');body.textContent=text;e.append(body);log.append(e);log.scrollTop=log.scrollHeight;return body}
@@ -451,8 +539,11 @@ ws.onmessage=e=>{let x=e.data;if(x.startsWith('\0STATUS ')){status(x.slice(8));r
 $('chatForm').onsubmit=e=>{e.preventDefault();let x=input.value.trim();if(!x||ws.readyState!==1||busy)return;line('you',x);ws.send(x);input.value='';busy=true;input.disabled=true};
 function show(which){$('chatView').classList.toggle('active',which==='chat');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?'Chat':'Settings';if(which==='chat')input.focus()}
 $('chatTab').onclick=()=>show('chat');$('settingsTab').onclick=()=>show('settings');$('back').onclick=()=>show('chat');
-fetch('/api/config').then(r=>r.json()).then(c=>{$('agentName').value=c.agent_name;$('provider').value=c.model.provider;$('baseUrl').value=c.model.base_url;$('model').value=c.model.model;$('security').value=c.security;configured=c.configured;if(!configured){show('settings');status('Finish provider setup, then save settings')}else if(ws.readyState===1)ws.send('\0BOOTSTRAP')});
-$('save').onclick=()=>{fetch('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({agent_name:$('agentName').value,provider:$('provider').value,base_url:$('baseUrl').value,model:$('model').value,security:$('security').value})}).then(r=>{if(!r.ok)throw Error('save failed');return r.json()}).then(()=>{configured=true;$('saved').textContent='Saved';setTimeout(()=>$('saved').textContent='',1800);if(ws.readyState===1)ws.send('\0BOOTSTRAP')}).catch(e=>$('saved').textContent=e.message)};
+function loadModels(){fetch('/api/models').then(r=>r.json()).then(items=>{$('models').replaceChildren(...items.map(x=>{let o=document.createElement('option');o.value=x;return o}))}).catch(()=>{})}
+$('provider').onchange=loadModels;loadModels();
+fetch('/api/config').then(r=>r.json()).then(c=>{$('agentName').value=c.agent_name;$('provider').value=c.model.provider;$('baseUrl').value=c.model.base_url;$('model').value=c.model.model;$('security').value=c.security;configured=c.configured&&c.verified;if(!configured){show('settings');status('Finish provider setup, save settings, then test the connection')}else if(ws.readyState===1)ws.send('\0BOOTSTRAP')});
+$('save').onclick=()=>{fetch('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({agent_name:$('agentName').value,provider:$('provider').value,base_url:$('baseUrl').value,model:$('model').value,security:$('security').value})}).then(r=>{if(!r.ok)throw Error('save failed');return r.json()}).then(()=>{configured=false;$('saved').textContent='Saved. Test connection next.';setTimeout(()=>$('saved').textContent='',2200)}).catch(e=>$('saved').textContent=e.message)};
+$('test').onclick=()=>{ $('test').disabled=true;$('saved').textContent='Testing...';fetch('/api/test',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>{configured=true;$('saved').textContent='Verified OK';if(ws.readyState===1)ws.send('\0BOOTSTRAP')}).catch(e=>$('saved').textContent='Test failed: '+e.message).finally(()=>$('test').disabled=false)};
 </script>"##;
 
 fn request_model_stream<F>(
@@ -1501,11 +1592,12 @@ fn setup(args: SetupArgs) -> Result<()> {
     fs::create_dir_all(workspace.join("memory"))?;
     fs::create_dir_all(workspace.join("skills"))?;
 
-    let config = Config {
+    let mut config = Config {
         agent_name: name.clone(),
         workspace: workspace.clone(),
         security,
         configured: true,
+        verified: false,
         model: ModelConfig {
             provider,
             base_url: llama_url,
@@ -1546,6 +1638,8 @@ fn setup(args: SetupArgs) -> Result<()> {
     if !args.skip_test {
         println!("Testing the selected AI connection...");
         verify_provider(&config)?;
+        config.verified = true;
+        fs::write(&config_path, toml::to_string_pretty(&config)?)?;
         println!("AI connection verified.");
     }
 
