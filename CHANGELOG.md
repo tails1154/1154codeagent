@@ -21,6 +21,8 @@
 - MCP server testing from Settings with tool-discovery feedback before saving.
 - Bounded browser WebSocket reconnects and keyboard navigation shortcuts.
 - Browser Skills view with manifest previews and non-overwriting local installs.
+- Read-only workspace Files view with bounded previews and workspace path
+  enforcement.
 - Workspace bootstrap files, identity handling, skills installation, update
   and uninstall commands, GitHub templates, CI, and project documentation.
 

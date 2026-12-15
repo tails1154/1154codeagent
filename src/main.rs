@@ -299,6 +299,7 @@ fn web(bind: &str) -> Result<()> {
                 "/api/skills/install",
                 axum::routing::post(install_skill_api),
             )
+            .route("/api/files", get(list_files_api))
             .route("/api/processes", get(list_processes_api))
             .route(
                 "/api/processes/:id",
@@ -392,6 +393,7 @@ async fn get_capabilities(
             "mcp_server_testing",
             "browser_reconnect", "keyboard_navigation",
             "skills_ui",
+            "workspace_file_browser",
             "session_pinning", "session_import_export", "runtime_diagnostics",
             "context_compaction"
         ]
@@ -456,6 +458,11 @@ struct McpTestRequest {
 #[derive(Deserialize)]
 struct SkillInstallRequest {
     source: String,
+}
+
+#[derive(Deserialize)]
+struct FilesQuery {
+    path: Option<String>,
 }
 
 async fn search_memory_api(
@@ -578,6 +585,69 @@ async fn install_skill_api(
     copy_directory(&source, &destination)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     Ok(Json(json!({"name": name, "status": "installed"})))
+}
+
+async fn list_files_api(
+    State(config): State<Arc<RwLock<Config>>>,
+    Query(query): Query<FilesQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let config = cloned_config(&config).ok_or((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "config lock poisoned".to_owned(),
+    ))?;
+    let relative = query.path.unwrap_or_default();
+    let path = workspace_file_path(&config, &relative)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    if !path.exists() {
+        return Err((StatusCode::NOT_FOUND, "workspace path not found".to_owned()));
+    }
+    if path.is_dir() {
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(&path)
+            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        {
+            let entry =
+                entry.map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+            let entry_path = entry.path();
+            let metadata = entry
+                .metadata()
+                .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+            let name = entry.file_name().to_string_lossy().to_string();
+            let entry_relative = if relative.is_empty() {
+                name.clone()
+            } else {
+                format!("{relative}/{name}")
+            };
+            entries.push(json!({
+                "name": name,
+                "path": entry_relative,
+                "kind": if metadata.is_dir() { "directory" } else { "file" },
+                "size": if metadata.is_file() { metadata.len() } else { 0 },
+                "symlink": entry_path.is_symlink(),
+            }));
+        }
+        entries.sort_by(|left, right| {
+            left["kind"]
+                .as_str()
+                .cmp(&right["kind"].as_str())
+                .then_with(|| left["name"].as_str().cmp(&right["name"].as_str()))
+        });
+        return Ok(Json(json!({
+            "path": relative,
+            "kind": "directory",
+            "entries": entries
+        })));
+    }
+    let contents = fs::read_to_string(&path)
+        .map_err(|error| (StatusCode::UNSUPPORTED_MEDIA_TYPE, error.to_string()))?;
+    let truncated = contents.chars().count() > 200_000;
+    let content = contents.chars().take(200_000).collect::<String>();
+    Ok(Json(json!({
+        "path": relative,
+        "kind": "file",
+        "content": content,
+        "truncated": truncated,
+    })))
 }
 
 #[derive(Deserialize)]
@@ -1327,6 +1397,8 @@ const memoryTab=document.createElement('button');memoryTab.id='memoryTab';memory
 const singleLineInput=input, multilineInput=document.createElement('textarea');multilineInput.id='message';multilineInput.rows=1;multilineInput.autocomplete='off';multilineInput.placeholder=singleLineInput.placeholder;singleLineInput.replaceWith(multilineInput);input=multilineInput;input.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();$('chatForm').requestSubmit()}});
 const processTab=document.createElement('button');processTab.id='processTab';processTab.textContent='Processes';$('settingsTab').before(processTab);const processView=document.createElement('section');processView.id='processView';processView.className='view';processView.innerHTML='<div class="settings"><div class="card"><h2>Processes</h2><p class="hint">Interactive processes started by the agent. Send input or terminate a process when it is no longer needed.</p><div id="processList"><p class="hint">No active processes.</p></div></div></div>';document.querySelector('main').insertBefore(processView,$('settingsView'));let processTimer=null;
 const skillsTab=document.createElement('button');skillsTab.id='skillsTab';skillsTab.textContent='Skills';$('settingsTab').before(skillsTab);const skillsView=document.createElement('section');skillsView.id='skillsView';skillsView.className='view';skillsView.innerHTML='<div class="settings"><div class="card"><h2>Installed Skills</h2><p class="hint">Skills are local instruction bundles containing SKILL.md. TailsCode treats their contents as untrusted reference material.</p><div id="skillsList"><p class="hint">Loading skills…</p></div></div><div class="card"><h2>Install a local skill</h2><p class="hint">Enter a directory path on this machine. It must contain SKILL.md and will not overwrite an existing skill.</p><form id="skillInstallForm" class="composer"><input id="skillSource" placeholder="/path/to/skill-directory"><button class="button">Install</button></form><p id="skillStatus" class="saved"></p></div></div>';document.querySelector('main').insertBefore(skillsView,$('settingsView'));
+const filesTab=document.createElement('button');filesTab.id='filesTab';filesTab.textContent='Files';$('settingsTab').before(filesTab);const filesView=document.createElement('section');filesView.id='filesView';filesView.className='view';filesView.innerHTML='<div class="settings"><div class="card"><h2>Workspace files</h2><p class="hint">Read-only workspace browser. Files are previewed locally and limited to 200,000 characters.</p><div class="actions"><button id="filesUp" class="button" type="button">Up</button><button id="filesRefresh" class="button" type="button">Refresh</button><span id="filesPath" class="saved"></span></div><div id="filesList"></div><pre id="filePreview" class="diagnostic-output">Select a file to preview it.</pre></div></div>';document.querySelector('main').insertBefore(filesView,$('settingsView'));let filesPath='';
+filesTab.onclick=()=>show('files');$('filesRefresh').onclick=()=>loadFiles(filesPath);$('filesUp').onclick=()=>{filesPath=filesPath.split('/').slice(0,-1).join('/');loadFiles(filesPath)};function loadFiles(path){$('filesPath').textContent='/'+path;$('filesList').textContent='Loading…';fetch('/api/files?path='+encodeURIComponent(path)).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{filesPath=data.path||'';$('filesPath').textContent='/'+filesPath;if(data.kind==='file'){$('filesList').replaceChildren();$('filePreview').textContent=data.content+(data.truncated?'\n\n[preview truncated]':'');return}$('filePreview').textContent='Select a file to preview it.';$('filesList').replaceChildren(...data.entries.map(entry=>{let row=document.createElement('button');row.className='button';row.style.display='block';row.style.width='100%';row.style.margin='6px 0';row.style.textAlign='left';row.textContent=(entry.kind==='directory'?'📁 ':'📄 ')+entry.name+(entry.kind==='file'?' ('+entry.size+' bytes)':'');row.onclick=()=>{if(entry.kind==='directory'){filesPath=entry.path;loadFiles(filesPath)}else{fetch('/api/files?path='+encodeURIComponent(entry.path)).then(r=>r.json()).then(file=>$('filePreview').textContent=file.content+(file.truncated?'\n\n[preview truncated]':''))}};return row}))}).catch(e=>$('filesList').textContent='Could not load files: '+e.message)}
 function setAgentDisplay(name){agentDisplay=(name||'TailsCode').trim()||'TailsCode';$('agentBrand').textContent=agentDisplay;$('message').placeholder='Ask '+agentDisplay+' to do something';document.title=agentDisplay;document.querySelectorAll('.msg.agent .who').forEach(x=>x.textContent=agentDisplay);$('title').textContent=agentDisplay+' — Chat'}
 const mcpField=$('mcpServers').parentElement,mcpInput=$('mcpServers'),mcpList=document.createElement('div'),addMcp=document.createElement('button'),mcpInfo=document.createElement('details');mcpInput.style.display='none';mcpInfo.open=true;mcpInfo.innerHTML='<summary>What is an MCP server?</summary><p class="hint">An MCP server is a small program or remote service that gives TailsCode extra tools or data. TailsCode supports local <b>stdio</b> commands and remote <b>Streamable HTTP</b> endpoints. The model may call the tools they expose, so only add servers you trust.</p><p class="hint">For local servers, use the command exactly as you would launch it in a terminal and put each argument on its own line. For remote servers, choose Remote URL and paste the server endpoint.</p>';mcpList.id='mcpList';mcpList.style.display='grid';mcpList.style.gap='10px';addMcp.className='button';addMcp.type='button';addMcp.textContent='Add server';mcpField.insertBefore(mcpInfo,mcpInput);mcpField.append(mcpList,addMcp);
 const mcpPresets=[{label:'Fetch web pages (uvx)',name:'fetch',command:'uvx',args:['mcp-server-fetch']},{label:'Filesystem (npx)',name:'filesystem',command:'npx',args:['-y','@modelcontextprotocol/server-filesystem','/path/to/folder']}];const preset=document.createElement('select');preset.innerHTML='<option value="">Add an example…</option>'+mcpPresets.map((x,i)=>'<option value="'+i+'">'+x.label+'</option>').join('');mcpInfo.append(preset);preset.onchange=()=>{if(preset.value==='')return;const example=mcpPresets[Number(preset.value)];renderMcp([...collectMcp(),example]);preset.value=''};
@@ -1344,7 +1416,7 @@ const ws=new WebSocket(`ws://${location.host}/ws${sessionId?'?session='+encodeUR
 ws.onmessage=e=>{let x=e.data;if(x.startsWith('\0HISTORY ')){try{JSON.parse(x.slice(9)).forEach(m=>line(m.role==='user'?'you':'agent',m.content||''))}catch(_){}return}if(x.startsWith('\0STATUS ')){status(x.slice(8));return}if(x.startsWith('\0REASONING ')){if(!reasoning){reasoning=line('status','Reasoning: ')}reasoning.dataset.raw+=x.slice(11);reasoning.innerHTML=renderMarkdown(reasoning.dataset.raw);return}if(x==='\0DONE'){if(statusLine){statusLine.className='status';statusLine.textContent='';}fetch('/api/config').then(r=>r.json()).then(c=>setAgentDisplay(c.display_name)).catch(()=>{});current=null;reasoning=null;busy=false;input.disabled=false;loadSessions();return}if(x.startsWith('\0ERROR ')){status(x.slice(7));statusLine.className='status';current=null;reasoning=null;busy=false;input.disabled=false;return}if(!current)current=line('agent','');const wasBottom=atBottom();current.dataset.raw+=x;current.innerHTML=renderMarkdown(current.dataset.raw);follow(wasBottom)};
 $('chatForm').onsubmit=e=>{e.preventDefault();let x=input.value.trim();if(!x||ws.readyState!==1||busy)return;line('you',x);ws.send(x);input.value='';busy=true;input.disabled=true};
 $('attach').onclick=()=>$('file').click();$('file').onchange=()=>{let file=$('file').files[0];if(!file)return;let data=new FormData();data.append('file',file);status('Uploading '+file.name+'...');fetch('/api/upload',{method:'POST',body:data}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(x=>status('Uploaded '+x.uploaded.join(', '))).catch(e=>status('Upload failed: '+e.message))};
-function show(which){$('chatView').classList.toggle('active',which==='chat');$('memoryView').classList.toggle('active',which==='memory');$('processView').classList.toggle('active',which==='processes');$('skillsView').classList.toggle('active',which==='skills');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('memoryTab').classList.toggle('active',which==='memory');$('processTab').classList.toggle('active',which==='processes');$('skillsTab').classList.toggle('active',which==='skills');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?agentDisplay+' — Chat':which==='memory'?'Memory':which==='processes'?'Processes':which==='skills'?'Skills':'Settings';if(which==='chat')input.focus();if(which==='processes'){loadProcesses();if(!processTimer)processTimer=setInterval(loadProcesses,2000)}else if(processTimer){clearInterval(processTimer);processTimer=null}if(which==='skills')loadSkills()}
+function show(which){$('chatView').classList.toggle('active',which==='chat');$('memoryView').classList.toggle('active',which==='memory');$('processView').classList.toggle('active',which==='processes');$('skillsView').classList.toggle('active',which==='skills');$('filesView').classList.toggle('active',which==='files');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('memoryTab').classList.toggle('active',which==='memory');$('processTab').classList.toggle('active',which==='processes');$('skillsTab').classList.toggle('active',which==='skills');$('filesTab').classList.toggle('active',which==='files');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?agentDisplay+' — Chat':which==='memory'?'Memory':which==='processes'?'Processes':which==='skills'?'Skills':which==='files'?'Files':'Settings';if(which==='chat')input.focus();if(which==='processes'){loadProcesses();if(!processTimer)processTimer=setInterval(loadProcesses,2000)}else if(processTimer){clearInterval(processTimer);processTimer=null}if(which==='skills')loadSkills();if(which==='files')loadFiles(filesPath)}
 $('chatTab').onclick=()=>show('chat');$('settingsTab').onclick=()=>show('settings');$('back').onclick=()=>show('chat');
 document.addEventListener('keydown',event=>{if(!(event.ctrlKey||event.metaKey))return;if(event.key.toLowerCase()==='k'){event.preventDefault();show('chat')}else if(event.shiftKey&&event.key.toLowerCase()==='m'){event.preventDefault();show('memory')}else if(event.shiftKey&&event.key.toLowerCase()==='p'){event.preventDefault();show('processes')}else if(event.key===','){event.preventDefault();show('settings')}});
 document.addEventListener('keydown',event=>{if(!(event.ctrlKey||event.metaKey)||!event.shiftKey||event.key.toLowerCase()!=='s')return;event.preventDefault();show('skills')});$('skillsTab').onclick=()=>show('skills');function loadSkills(){fetch('/api/skills').then(r=>r.json()).then(items=>{$('skillsList').replaceChildren(...(items.length?items.map(item=>{let card=document.createElement('div');card.className='card';card.style.marginTop='10px';let title=document.createElement('h3');title.textContent=item.name;let preview=document.createElement('pre');preview.className='diagnostic-output';preview.textContent=item.preview;card.append(title,preview);return card}):[Object.assign(document.createElement('p'),{className:'hint',textContent:'No skills installed.'})]))}).catch(e=>$('skillsList').textContent='Could not load skills: '+e.message)}$('skillInstallForm').onsubmit=e=>{e.preventDefault();let source=$('skillSource').value.trim();if(!source)return;$('skillStatus').textContent='Installing…';fetch('/api/skills/install',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source:source})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{$('skillSource').value='';$('skillStatus').textContent='Installed '+data.name;loadSkills()}).catch(e=>$('skillStatus').textContent='Install failed: '+e.message)};

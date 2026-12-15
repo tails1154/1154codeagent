@@ -89,6 +89,8 @@ bounded retries. Keyboard shortcuts include `Ctrl/Cmd-K` for Chat,
 
 The Skills view lists installed skill manifests and can install a local skill
 directory when it contains `SKILL.md`; existing skills are never overwritten.
+The Files view provides read-only, symlink-aware workspace navigation and
+bounded file previews.
 
 ## Commands
 
