@@ -47,6 +47,8 @@
   one step without affecting running children.
 - Process output panels now include a Copy output action.
 - The browser Files view can now download the currently open file.
+- Upload destinations now use millisecond timestamps and collision-safe suffixes
+  so same-named files are never silently overwritten.
 - Added shared HTTP connection and overall request timeouts for model, web, Exa,
   Context.dev, and MCP-related requests.
 - Workspace bootstrap files, identity handling, skills installation, update

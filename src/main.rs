@@ -1305,10 +1305,15 @@ async fn upload_file(
         }
         let stamped = format!(
             "{}-{}",
-            chrono::Local::now().format("%Y%m%d-%H%M%S"),
+            chrono::Local::now().format("%Y%m%d-%H%M%S-%3f"),
             filename
         );
-        let path = directory.join(stamped);
+        let mut path = directory.join(&stamped);
+        let mut suffix = 1;
+        while path.exists() {
+            path = directory.join(format!("{stamped}-{suffix}"));
+            suffix += 1;
+        }
         fs::write(&path, &bytes)
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
         append_memory(
