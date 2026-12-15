@@ -11,7 +11,7 @@ axum = { version = "0.8", features = ["ws", "multipart"] }
 clap = { version = "4.5", features = ["derive"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 crossterm = "0.28"
-dirs = "6"
+dirs = "7"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 rpassword = "7"
 ratatui = "0.29"
