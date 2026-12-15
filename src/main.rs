@@ -1598,23 +1598,6 @@ async fn handle_web_socket(mut socket: WebSocket, config: Arc<RwLock<Config>>, s
             let _ = socket.send(Message::Text("\0DONE".into())).await;
             continue;
         }
-        if is_bootstrap {
-            let started = if let Ok(mut state) = config.write() {
-                state.bootstrap_started = true;
-                if let Ok(path) = state_dir().map(|directory| directory.join("config.toml")) {
-                    let _ = fs::write(&path, toml::to_string_pretty(&*state).unwrap_or_default());
-                }
-                true
-            } else {
-                false
-            };
-            if !started {
-                let _ = socket
-                    .send(Message::Text("\0ERROR config lock poisoned".into()))
-                    .await;
-                continue;
-            }
-        }
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<String>();
         let worker_config = current_config.clone();
         let worker_history = conversation.clone();
@@ -1666,11 +1649,19 @@ async fn handle_web_socket(mut socket: WebSocket, config: Arc<RwLock<Config>>, s
                     conversation.push(
                         serde_json::json!({"role":"assistant", "content": response_text.clone()}),
                     );
-                    if !current_config.workspace.join("BOOTSTRAP.md").exists() {
-                        let _ = fs::write(
-                            current_config.workspace.join(".bootstrap-complete"),
-                            "completed\n",
-                        );
+                    if is_bootstrap {
+                        if let Ok(mut state) = config.write() {
+                            state.bootstrap_started = true;
+                            if let Ok(path) =
+                                state_dir().map(|directory| directory.join("config.toml"))
+                            {
+                                let _ = fs::write(
+                                    &path,
+                                    toml::to_string_pretty(&*state).unwrap_or_default(),
+                                );
+                            }
+                        }
+                        let _ = finalize_bootstrap_workspace(&current_config.workspace);
                     }
                     session.messages = conversation.clone();
                     let _ = save_session(&mut session);
@@ -1805,6 +1796,16 @@ fn workspace_agent_name(workspace: &Path, fallback: &str) -> String {
         .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("not chosen yet"))
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| fallback.to_owned())
+}
+
+fn finalize_bootstrap_workspace(workspace: &Path) -> Result<()> {
+    let bootstrap = workspace.join("BOOTSTRAP.md");
+    if bootstrap.exists() {
+        fs::remove_file(bootstrap).context("removing completed BOOTSTRAP.md")?;
+    }
+    fs::write(workspace.join(".bootstrap-complete"), "completed\n")
+        .context("writing the bootstrap completion marker")?;
+    Ok(())
 }
 
 fn generate_session_title(config: &Config, user_message: &str, response: &str) -> Result<String> {
@@ -2627,6 +2628,20 @@ mod approval_tests {
     #[test]
     fn web_router_accepts_all_parameterized_api_routes() {
         let _router = web_router(Arc::new(RwLock::new(config(SecurityProfile::Standard))));
+    }
+
+    #[test]
+    fn bootstrap_completion_removes_prompt_and_writes_marker() {
+        let workspace = tempfile::tempdir().unwrap();
+        fs::write(workspace.path().join("BOOTSTRAP.md"), "intro").unwrap();
+
+        finalize_bootstrap_workspace(workspace.path()).unwrap();
+
+        assert!(!workspace.path().join("BOOTSTRAP.md").exists());
+        assert_eq!(
+            fs::read_to_string(workspace.path().join(".bootstrap-complete")).unwrap(),
+            "completed\n"
+        );
     }
 
     #[test]
@@ -3780,6 +3795,7 @@ fn tui_loop(config: &Config, tui: &mut Terminal<CrosstermBackend<io::Stdout>>) -
         updated.bootstrap_started = true;
         let config_path = state_dir()?.join("config.toml");
         fs::write(config_path, toml::to_string_pretty(&updated)?)?;
+        finalize_bootstrap_workspace(&config.workspace)?;
     }
     loop {
         let mut events = Vec::new();

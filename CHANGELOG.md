@@ -14,6 +14,9 @@
   construction.
 - Added a router-construction regression test covering the full web API route
   table.
+- Bootstrap now becomes complete only after a successful Web or TUI intro;
+  interrupted introductions remain retryable, and completed bootstrap files are
+  finalized with a durable marker.
 
 ### Added
 
