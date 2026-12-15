@@ -286,12 +286,20 @@ fn web(bind: &str) -> Result<()> {
         let app = Router::new()
             .route("/", get(web_index))
             .route("/ws", get(web_socket))
+            .route("/api/health", get(get_health))
+            .route("/api/capabilities", get(get_capabilities))
             .route("/api/config", get(get_config).post(update_config))
             .route("/api/models", get(get_models))
             .route("/api/test", axum::routing::post(test_provider))
             .route("/api/upload", axum::routing::post(upload_file))
             .route("/api/sessions", get(list_sessions))
-            .route("/api/sessions/:id", axum::routing::delete(delete_session))
+            .route("/api/sessions/search", get(search_sessions))
+            .route(
+                "/api/sessions/:id",
+                get(get_session)
+                    .patch(rename_session)
+                    .delete(delete_session),
+            )
             .with_state(config);
         let listener = tokio::net::TcpListener::bind(address).await?;
         axum::serve(listener, app)
@@ -302,6 +310,69 @@ fn web(bind: &str) -> Result<()> {
 
 async fn web_index() -> Html<&'static str> {
     Html(WEB_UI)
+}
+
+async fn get_health(
+    State(config): State<Arc<RwLock<Config>>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let config = cloned_config(&config).ok_or((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "config lock poisoned".to_owned(),
+    ))?;
+    Ok(Json(json!({
+        "status": "ok",
+        "configured": config.configured,
+        "verified": config.verified,
+        "provider": config.model.provider,
+        "model": config.model.model,
+        "version": env!("CARGO_PKG_VERSION"),
+    })))
+}
+
+async fn get_capabilities(
+    State(config): State<Arc<RwLock<Config>>>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let config = cloned_config(&config).ok_or((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "config lock poisoned".to_owned(),
+    ))?;
+    let mut tools = vec![
+        "read_file",
+        "write_file",
+        "patch",
+        "trash",
+        "shell",
+        "process_start",
+        "process_write",
+        "process_poll",
+        "process_terminate",
+        "memory_search",
+        "memory_save",
+        "web_search",
+        "context_scrape",
+        "web_fetch",
+    ]
+    .into_iter()
+    .map(ToOwned::to_owned)
+    .collect::<Vec<_>>();
+    if load_exa_key().ok().flatten().is_some() || std::env::var("EXA_API_KEY").is_ok() {
+        tools.push("exa_search".to_owned());
+    }
+    tools.extend(
+        mcp::list_tools(&config.mcp_servers)
+            .into_iter()
+            .map(|tool| tool.qualified_name),
+    );
+    Ok(Json(json!({
+        "provider": config.model.provider,
+        "model": config.model.model,
+        "security": config.security,
+        "tools": tools,
+        "features": [
+            "streaming", "reasoning_events", "markdown", "uploads", "sessions",
+            "memory", "mcp", "persistent_processes", "context_compaction"
+        ]
+    })))
 }
 
 async fn web_socket(
@@ -337,6 +408,75 @@ async fn list_sessions() -> Result<Json<Vec<SessionRecord>>, (StatusCode, String
     }
     sessions.sort_by(|left, right| right.id.cmp(&left.id));
     Ok(Json(sessions))
+}
+
+#[derive(Deserialize)]
+struct SessionSearchQuery {
+    q: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RenameSessionRequest {
+    title: String,
+}
+
+async fn search_sessions(
+    Query(query): Query<SessionSearchQuery>,
+) -> Result<Json<Vec<SessionRecord>>, (StatusCode, String)> {
+    let needle = query.q.unwrap_or_default().trim().to_ascii_lowercase();
+    let sessions = list_sessions().await?.0;
+    if needle.is_empty() {
+        return Ok(Json(sessions));
+    }
+    Ok(Json(
+        sessions
+            .into_iter()
+            .filter(|session| {
+                session.title.to_ascii_lowercase().contains(&needle)
+                    || session.messages.iter().any(|message| {
+                        message["content"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_ascii_lowercase()
+                            .contains(&needle)
+                    })
+            })
+            .collect(),
+    ))
+}
+
+async fn get_session(
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<SessionRecord>, (StatusCode, String)> {
+    let path =
+        session_path(&id).ok_or((StatusCode::BAD_REQUEST, "invalid session id".to_owned()))?;
+    if !path.exists() {
+        return Err((StatusCode::NOT_FOUND, "session not found".to_owned()));
+    }
+    Ok(Json(load_session(&id)))
+}
+
+async fn rename_session(
+    AxumPath(id): AxumPath<String>,
+    Json(request): Json<RenameSessionRequest>,
+) -> Result<Json<SessionRecord>, (StatusCode, String)> {
+    let path =
+        session_path(&id).ok_or((StatusCode::BAD_REQUEST, "invalid session id".to_owned()))?;
+    if !path.exists() {
+        return Err((StatusCode::NOT_FOUND, "session not found".to_owned()));
+    }
+    let title = request.title.trim();
+    if title.is_empty() || title.chars().count() > 120 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "title must contain 1 to 120 characters".to_owned(),
+        ));
+    }
+    let mut session = load_session(&id);
+    session.title = title.to_owned();
+    save_session(&session)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    Ok(Json(session))
 }
 
 async fn delete_session(
@@ -821,8 +961,8 @@ nav button{display:block;width:100%;text-align:left;border:0;background:transpar
 @media(max-width:700px){.shell{grid-template-columns:1fr}.side{height:auto;border-right:0;border-bottom:1px solid var(--line);padding:12px;display:flex;align-items:center;gap:10px}.brand{padding:0 8px}.sidefoot{display:none}nav{display:flex;flex:1}nav button{width:auto}.top{padding:0 18px}.view{padding:20px 16px}}
 .msg pre{background:#0a0f1d;border:1px solid var(--line);padding:12px;overflow:auto;border-radius:6px}.msg code{background:#0a0f1d;padding:2px 4px;border-radius:4px}.msg a{color:var(--accent)}
 </style>
-<style>.view.active{overflow:hidden}.chatlog{overflow-y:scroll!important;overflow-x:hidden;flex:1 1 auto;height:0;min-height:0;overscroll-behavior:contain;scrollbar-gutter:stable}.composer textarea{flex:1;min-height:42px;max-height:180px;resize:vertical;background:transparent;border:0;outline:0;color:var(--text);font:inherit;padding:8px}.field:has(#mcpServers)>label{display:none}.tool-event{font-style:normal;padding-left:4px;color:#7dd3fc}.tool-event:before{content:'↳ ';color:#91a0bd}</style>
-<div class="shell"><aside class="side"><div class="brand" id="agentBrand">Tails<span>Code</span></div><nav><button id="chatTab" class="active">Chat</button><button id="settingsTab">Settings</button></nav><button id="newChat" class="button">+ New chat</button><div id="sessionList" class="sessionList"></div><div class="sidefoot">Local agent workspace</div></aside>
+<style>.view.active{overflow:hidden}.chatlog{overflow-y:scroll!important;overflow-x:hidden;flex:1 1 auto;height:0;min-height:0;overscroll-behavior:contain;scrollbar-gutter:stable}.composer textarea{flex:1;min-height:42px;max-height:180px;resize:vertical;background:transparent;border:0;outline:0;color:var(--text);font:inherit;padding:8px}.field:has(#mcpServers)>label{display:none}.tool-event{font-style:normal;padding-left:4px;color:#7dd3fc}.tool-event:before{content:'↳ ';color:#91a0bd}.session-search{width:100%;box-sizing:border-box;margin-top:12px;background:#0c1426;border:1px solid var(--line);border-radius:7px;color:var(--text);padding:8px;font:inherit}</style>
+<div class="shell"><aside class="side"><div class="brand" id="agentBrand">Tails<span>Code</span></div><nav><button id="chatTab" class="active">Chat</button><button id="settingsTab">Settings</button></nav><button id="newChat" class="button">+ New chat</button><input id="sessionSearch" class="session-search" placeholder="Search chats" autocomplete="off"><div id="sessionList" class="sessionList"></div><div class="sidefoot">Local agent workspace</div></aside>
 <main class="main"><header class="top"><h1 id="title">Chat</h1><div class="pill"><i class="dot"></i><span id="connection">connecting</span></div></header>
 <section id="chatView" class="view active"><div id="log" class="chatlog"></div><form id="chatForm" class="composer"><button id="attach" class="button attach" type="button" title="Attach a file">+</button><input id="file" type="file" hidden><input id="message" autofocus autocomplete="off" placeholder="Ask TailsCode to do something"><button class="button">Send</button></form></section>
 <section id="settingsView" class="view"><div class="settings"><div class="card"><h2>Agent connection</h2><p class="hint">Save the provider and model, then test the connection. Your agent chooses its name during the first bootstrap conversation.</p><div class="field"><label for="provider">Provider</label><select id="provider"><option value="llama-server">llama-server</option><option value="codex-app-server">Codex app-server</option></select></div><div class="field"><label for="baseUrl">llama-server URL</label><input id="baseUrl" placeholder="http://127.0.0.1:8080/v1"></div><div class="field"><label for="model">Model</label><input id="model" list="models" placeholder="gpt-5.6-luna or local model id"><datalist id="models"></datalist></div><div class="field"><label for="security">Security profile</label><select id="security"><option value="standard">Standard</option><option value="hardened">Hardened</option><option value="allow_all">Allow All (rm -rf still goes to trash)</option></select></div><div class="field"><label for="mcpServers">MCP servers (JSON)</label><textarea id="mcpServers" spellcheck="false">[]</textarea></div><div class="actions"><button id="save" class="button" type="button">Save settings</button><button id="test" class="button" type="button">Test connection</button><span id="saved" class="saved"></span></div></div><div class="card"><h2>Runtime</h2><p class="hint">The browser server is running locally. Provider turns, tools, memory, and the trust boundary are handled by the TailsCode process.</p><button id="back" class="button" type="button">Back to chat</button></div></div></section></main></div>
@@ -848,7 +988,7 @@ $('chatForm').onsubmit=e=>{e.preventDefault();let x=input.value.trim();if(!x||ws
 $('attach').onclick=()=>$('file').click();$('file').onchange=()=>{let file=$('file').files[0];if(!file)return;let data=new FormData();data.append('file',file);status('Uploading '+file.name+'...');fetch('/api/upload',{method:'POST',body:data}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(x=>status('Uploaded '+x.uploaded.join(', '))).catch(e=>status('Upload failed: '+e.message))};
 function show(which){$('chatView').classList.toggle('active',which==='chat');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?agentDisplay+' — Chat':'Settings';if(which==='chat')input.focus()}
 $('chatTab').onclick=()=>show('chat');$('settingsTab').onclick=()=>show('settings');$('back').onclick=()=>show('chat');
-function loadSessions(){fetch('/api/sessions').then(r=>r.json()).then(items=>{$('sessionList').replaceChildren(...items.map(s=>{let row=document.createElement('div');row.style.display='flex';row.style.gap='4px';let b=document.createElement('button');b.textContent=s.title||s.id;b.title='Open chat';b.style.flex='1';b.onclick=()=>location.href='?session='+encodeURIComponent(s.id);let del=document.createElement('button');del.className='button';del.textContent='×';del.title='Delete chat';del.style.padding='4px 9px';del.onclick=event=>{event.stopPropagation();if(!confirm('Move this chat to the system trash?'))return;del.disabled=true;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'DELETE'}).then(r=>{if(!r.ok)throw Error('delete failed');if(sessionId===s.id)location.href='/';else loadSessions()}).catch(()=>{del.disabled=false;alert('Could not delete this chat')})};row.append(b,del);return row}))}).catch(()=>{})}
+function loadSessions(){const q=$('sessionSearch').value.trim();fetch('/api/sessions/search?q='+encodeURIComponent(q)).then(r=>r.json()).then(items=>{$('sessionList').replaceChildren(...items.map(s=>{let row=document.createElement('div');row.style.display='flex';row.style.gap='4px';let b=document.createElement('button');b.textContent=s.title||s.id;b.title='Open chat';b.style.flex='1';b.onclick=()=>location.href='?session='+encodeURIComponent(s.id);let rename=document.createElement('button');rename.className='button';rename.textContent='✎';rename.title='Rename chat';rename.onclick=event=>{event.stopPropagation();let title=prompt('Chat name',s.title||'');if(!title)return;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({title:title})}).then(r=>{if(!r.ok)throw Error('rename failed');return r.json()}).then(loadSessions).catch(()=>alert('Could not rename chat'))};let del=document.createElement('button');del.className='button';del.textContent='×';del.title='Delete chat';del.style.padding='4px 9px';del.onclick=event=>{event.stopPropagation();if(!confirm('Move this chat to the system trash?'))return;del.disabled=true;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'DELETE'}).then(r=>{if(!r.ok)throw Error('delete failed');if(sessionId===s.id)location.href='/';else loadSessions()}).catch(()=>{del.disabled=false;alert('Could not delete this chat')})};row.append(b,rename,del);return row}))}).catch(()=>{})} $('sessionSearch').oninput=loadSessions;
 $('newChat').onclick=()=>location.href='/';loadSessions();
 function loadModels(){fetch('/api/models').then(r=>r.json()).then(items=>{$('models').replaceChildren(...items.map(x=>{let o=document.createElement('option');o.value=x;return o}))}).catch(()=>{})}
 $('provider').onchange=loadModels;loadModels();
