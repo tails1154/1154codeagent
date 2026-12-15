@@ -82,6 +82,11 @@ The local server exposes `/api/health`, `/api/capabilities`, redacted
 `/api/diagnostics`, `/api/memory/*`, and `/api/processes*` endpoints for local
 integrations and service monitoring.
 
+The browser reconnects automatically after a short-lived WebSocket drop, with
+bounded retries. Keyboard shortcuts include `Ctrl/Cmd-K` for Chat,
+`Ctrl/Cmd-Shift-M` for Memory, `Ctrl/Cmd-Shift-P` for Processes, and
+`Ctrl/Cmd-,` for Settings.
+
 ## Commands
 
 ```sh
