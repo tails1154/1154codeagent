@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -7,7 +8,11 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ServerConfig {
     pub name: String,
+    #[serde(default = "default_transport")]
+    pub transport: String,
     pub command: String,
+    #[serde(default)]
+    pub url: Option<String>,
     #[serde(default)]
     pub args: Vec<String>,
     #[serde(default = "default_enabled")]
@@ -16,6 +21,15 @@ pub struct ServerConfig {
 
 fn default_enabled() -> bool {
     true
+}
+
+fn default_transport() -> String {
+    "stdio".to_owned()
+}
+
+fn is_remote(server: &ServerConfig) -> bool {
+    server.transport == "streamable-http"
+        || server.url.as_deref().is_some_and(|url| !url.is_empty())
 }
 
 #[derive(Debug, Clone)]
@@ -87,6 +101,87 @@ struct Session {
     reader: BufReader<std::process::ChildStdout>,
 }
 
+struct RemoteSession {
+    client: Client,
+    url: String,
+    session_id: Option<String>,
+}
+
+fn remote_request(session: &mut RemoteSession, value: Value) -> Result<Value> {
+    let mut request = session
+        .client
+        .post(&session.url)
+        .header("Accept", "application/json, text/event-stream")
+        .header("MCP-Protocol-Version", "2025-06-18")
+        .json(&value);
+    if let Some(session_id) = &session.session_id {
+        request = request.header("Mcp-Session-Id", session_id);
+    }
+    let response = request.send()?.error_for_status()?;
+    if let Some(session_id) = response.headers().get("Mcp-Session-Id") {
+        session.session_id = Some(session_id.to_str()?.to_owned());
+    }
+    let text = response.text()?;
+    if text.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    if let Ok(value) = serde_json::from_str(&text) {
+        return Ok(value);
+    }
+    let data = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("data:"))
+        .map(str::trim)
+        .last()
+        .context("Context.dev MCP returned no SSE data")?;
+    Ok(serde_json::from_str(data).context("decoding remote MCP SSE response")?)
+}
+
+fn remote_initialize(server: &ServerConfig) -> Result<RemoteSession> {
+    let url = server.url.clone().context("remote MCP server has no URL")?;
+    let mut session = RemoteSession {
+        client: Client::new(),
+        url,
+        session_id: None,
+    };
+    let response = remote_request(
+        &mut session,
+        json!({
+            "jsonrpc":"2.0", "id":1, "method":"initialize",
+            "params": {"protocolVersion":"2025-06-18", "capabilities":{}, "clientInfo":{"name":"tailscode","version":env!("CARGO_PKG_VERSION")}}
+        }),
+    )?;
+    if response.get("error").is_some() {
+        anyhow::bail!("remote MCP initialize failed: {}", response["error"]);
+    }
+    let _ = remote_request(
+        &mut session,
+        json!({"jsonrpc":"2.0", "method":"notifications/initialized"}),
+    );
+    Ok(session)
+}
+
+fn remote_list_tools(server: &ServerConfig) -> Result<Value> {
+    let mut session = remote_initialize(server)?;
+    let response = remote_request(
+        &mut session,
+        json!({"jsonrpc":"2.0", "id":2, "method":"tools/list", "params":{}}),
+    )?;
+    Ok(response["result"].clone())
+}
+
+fn remote_call_tool(server: &ServerConfig, tool_name: &str, arguments: &Value) -> Result<String> {
+    let mut session = remote_initialize(server)?;
+    let response = remote_request(
+        &mut session,
+        json!({"jsonrpc":"2.0", "id":3, "method":"tools/call", "params":{"name":tool_name,"arguments":arguments}}),
+    )?;
+    if response.get("error").is_some() {
+        anyhow::bail!("remote MCP tool failed: {}", response["error"]);
+    }
+    Ok(serde_json::to_string_pretty(&response["result"])?)
+}
+
 fn start(server: &ServerConfig) -> Result<Session> {
     let mut child = Command::new(&server.command)
         .args(&server.args)
@@ -145,6 +240,29 @@ fn initialize(session: &mut Session) -> Result<()> {
 pub fn list_tools(servers: &[ServerConfig]) -> Vec<ToolDefinition> {
     let mut found = Vec::new();
     for server in servers.iter().filter(|server| server.enabled) {
+        if is_remote(server) {
+            let Ok(result) = remote_list_tools(server) else {
+                continue;
+            };
+            if let Some(tools) = result["tools"].as_array() {
+                for tool in tools {
+                    let Some(name) = tool["name"].as_str() else {
+                        continue;
+                    };
+                    found.push(ToolDefinition {
+                        server: server.name.clone(),
+                        name: name.to_owned(),
+                        qualified_name: format!("mcp__{}__{}", server.name, name),
+                        description: tool["description"]
+                            .as_str()
+                            .unwrap_or("MCP tool")
+                            .to_owned(),
+                        input_schema: tool["inputSchema"].clone(),
+                    });
+                }
+            }
+            continue;
+        }
         let Ok(mut session) = start(server) else {
             continue;
         };
@@ -197,6 +315,9 @@ pub fn call_tool(
         .iter()
         .find(|server| server.enabled && server.name == server_name)
         .context("MCP server is not configured or enabled")?;
+    if is_remote(server) {
+        return remote_call_tool(server, tool_name, arguments);
+    }
     let mut session = start(server)?;
     initialize(&mut session)?;
     send(
