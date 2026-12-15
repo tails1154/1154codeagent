@@ -370,7 +370,7 @@ fn web(bind: &str) -> Result<()> {
             .route("/api/plugins/test", axum::routing::post(test_plugin_api))
             .route("/api/plugins/logs", get(plugin_logs_api))
             .route(
-                "/api/plugins/:name",
+                "/api/plugins/{name}",
                 axum::routing::patch(update_plugin_api).delete(remove_plugin_api),
             )
             .route("/api/files", get(list_files_api).post(write_file_api))
@@ -383,7 +383,7 @@ fn web(bind: &str) -> Result<()> {
                     .delete(clear_exited_processes_api),
             )
             .route(
-                "/api/processes/:id",
+                "/api/processes/{id}",
                 axum::routing::post(write_process_api).delete(terminate_process_api),
             )
             .route("/api/config", get(get_config).post(update_config))
@@ -394,12 +394,12 @@ fn web(bind: &str) -> Result<()> {
             .route("/api/sessions/search", get(search_sessions))
             .route("/api/sessions/import", axum::routing::post(import_session))
             .route(
-                "/api/sessions/:id",
+                "/api/sessions/{id}",
                 get(get_session)
                     .patch(update_session)
                     .delete(delete_session),
             )
-            .route("/api/sessions/:id/export", get(export_session))
+            .route("/api/sessions/{id}/export", get(export_session))
             .with_state(config);
         let listener = tokio::net::TcpListener::bind(address).await?;
         axum::serve(listener, app)

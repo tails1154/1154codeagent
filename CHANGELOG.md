@@ -7,6 +7,12 @@
 - Persistent process output now forwards partial chunks immediately instead of
   waiting for a newline, keeping progress and interactive programs responsive.
 
+### Fixed
+
+- Updated all parameterized web API routes to Axum’s current `{name}` capture
+  syntax so release builds start successfully instead of panicking at router
+  construction.
+
 ### Added
 
 - Local executable Plugins with `plugin.toml` manifests, declared JSON-line
