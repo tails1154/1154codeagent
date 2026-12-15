@@ -2778,6 +2778,15 @@ mod approval_tests {
     }
 
     #[test]
+    fn local_update_repoints_the_user_service_binary() {
+        let unit = "[Service]\nExecStart=/usr/local/bin/tailscode web --bind 127.0.0.1:8787\nRestart=on-failure\n";
+        let updated = service_unit_with_binary(unit, Path::new("/home/test/.local/bin/tailscode"));
+        assert!(updated.contains("ExecStart=/home/test/.local/bin/tailscode web"));
+        assert!(updated.contains("--bind 127.0.0.1:8787"));
+        assert!(updated.contains("Restart=on-failure"));
+    }
+
+    #[test]
     fn shell_command_timeout_returns_captured_output() {
         let directory = tempfile::tempdir().unwrap();
         let (output, timed_out) = run_shell_command_with_timeout(
@@ -4215,12 +4224,12 @@ fn update_binary(local: bool) -> Result<()> {
     fs::create_dir_all(&target_dir)?;
     if source.canonicalize().ok() == target.canonicalize().ok() {
         println!("Local TailsCode binary is already this executable.");
-        restart_user_service()?;
+        restart_user_service(&target)?;
         return Ok(());
     }
     replace_binary_atomically(&source, &target)?;
     println!("Updated {} from {}", target.display(), source.display());
-    restart_user_service()?;
+    restart_user_service(&target)?;
     Ok(())
 }
 
@@ -4249,13 +4258,25 @@ fn replace_binary_atomically(source: &Path, target: &Path) -> Result<()> {
     Ok(())
 }
 
-fn restart_user_service() -> Result<()> {
+fn restart_user_service(binary: &Path) -> Result<()> {
     let unit = dirs::config_dir()
         .context("could not determine the user config directory")?
         .join("systemd/user/tailscode-web.service");
     if !unit.is_file() {
         println!("TailsCode user service is not installed; nothing to restart.");
         return Ok(());
+    }
+    let original = fs::read_to_string(&unit)?;
+    let updated = service_unit_with_binary(&original, binary);
+    if updated != original {
+        fs::write(&unit, updated)?;
+        let status = std::process::Command::new("systemctl")
+            .args(["--user", "daemon-reload"])
+            .status()
+            .context("reloading the TailsCode user systemd unit")?;
+        if !status.success() {
+            anyhow::bail!("systemd could not reload the TailsCode user unit");
+        }
     }
     let status = std::process::Command::new("systemctl")
         .args(["--user", "restart", "tailscode-web.service"])
@@ -4266,6 +4287,24 @@ fn restart_user_service() -> Result<()> {
     }
     println!("Restarted tailscode-web.service");
     Ok(())
+}
+
+fn service_unit_with_binary(unit: &str, binary: &Path) -> String {
+    unit.lines()
+        .map(|line| {
+            if line.starts_with("ExecStart=") && line.contains("tailscode web") {
+                let suffix = line
+                    .find("tailscode web")
+                    .map(|index| &line[index + "tailscode".len()..])
+                    .unwrap_or(" web --bind 127.0.0.1:8787");
+                format!("ExecStart={}{}", binary.display(), suffix)
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + if unit.ends_with('\n') { "\n" } else { "" }
 }
 
 fn install_user_service(workspace: &Path) -> Result<()> {

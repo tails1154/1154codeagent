@@ -176,8 +176,9 @@ tailscode uninstall
 ```
 
 When the user service is installed, `tailscode update --local` restarts
-`tailscode-web.service` after replacing the binary. If no service unit exists,
-the update succeeds and reports that there was nothing to restart.
+`tailscode-web.service` after replacing the binary and points the unit at the
+updated `~/.local/bin/tailscode`. If no service unit exists, the update
+succeeds and reports that there was nothing to restart.
 
 Useful development targets:
 

@@ -31,6 +31,8 @@
   a successful binary update.
 - Local binary updates now stage and atomically swap the executable, avoiding a
   partially written target if copying is interrupted.
+- Local updates now repoint an existing user service unit to the updated local
+  binary before daemon-reloading and restarting it.
 - Browser chat with WebSocket streaming, Markdown rendering, reasoning and
   tool activity, loaders, multiline input, file uploads, and agent-name labels.
 - Interrupted WebSocket turns are checkpointed into the current session instead
