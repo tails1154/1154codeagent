@@ -72,7 +72,8 @@ Runtime state is stored in `~/.tailscode`. A workspace contains identity and
 agent files such as `BOOTSTRAP.md`, `AGENTS.md`, `USER.md`, `SOUL.md`,
 `MEMORY.md`, daily `memory/*.md` notes, uploads, and installed skills.
 
-The browser UI saves chats under `~/.tailscode/sessions`, checkpoints interrupted
+The browser UI saves chats under `~/.tailscode/sessions`, can stop an active
+stream, and checkpoints interrupted
 streaming turns, generates titles,
 lists, searches, renames, pins, exports Markdown/JSON, imports JSON, and can
 move individual chats to the operating-system trash. Its Memory view searches

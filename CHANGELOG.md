@@ -8,6 +8,8 @@
   tool activity, loaders, multiline input, file uploads, and agent-name labels.
 - Interrupted WebSocket turns are checkpointed into the current session instead
   of disappearing when the connection closes mid-stream.
+- Added a browser Stop control for intentionally cancelling an active stream;
+  the existing bounded reconnect logic does not fight an intentional stop.
 - Guided arrow-key setup for llama-server and Codex app-server providers,
   model discovery, permission profiles, Exa configuration, provider testing,
   global installation, and service installation.
