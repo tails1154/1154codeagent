@@ -190,6 +190,8 @@ When the user service is installed, `tailscode update --local` restarts
 `tailscode-web.service` after replacing the binary and points the unit at the
 updated `~/.local/bin/tailscode`. If no service unit exists, the update
 succeeds and reports that there was nothing to restart.
+`tailscode doctor` also reports local-binary presence and user-service
+installed/active/enabled state; `--json` exposes the same fields for scripts.
 
 Useful development targets:
 

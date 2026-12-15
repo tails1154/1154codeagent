@@ -2680,6 +2680,14 @@ mod approval_tests {
     }
 
     #[test]
+    fn service_diagnostics_is_machine_readable_without_a_unit() {
+        let diagnostics = user_service_diagnostics();
+        assert!(diagnostics["installed"].is_boolean());
+        assert!(diagnostics["active"].is_boolean());
+        assert!(diagnostics["enabled"].is_boolean());
+    }
+
+    #[test]
     fn bootstrap_completion_removes_prompt_and_writes_marker() {
         let workspace = tempfile::tempdir().unwrap();
         fs::write(workspace.path().join("BOOTSTRAP.md"), "intro").unwrap();
@@ -4560,6 +4568,8 @@ fn doctor(json_output: bool) -> Result<()> {
     let contents =
         fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
     let config: Config = toml::from_str(&contents).context("parsing config.toml")?;
+    let service = user_service_diagnostics();
+    let local_binary = dirs::home_dir().map(|home| home.join(".local/bin/tailscode"));
     if json_output {
         println!(
             "{}",
@@ -4574,6 +4584,8 @@ fn doctor(json_output: bool) -> Result<()> {
                 "verified": config.verified,
                 "bootstrap_started": config.bootstrap_started,
                 "mcp_servers": config.mcp_servers.iter().filter(|server| server.enabled).count(),
+                "local_binary": local_binary.as_ref().is_some_and(|path| path.is_file()),
+                "service": service,
             }))?
         );
         return Ok(());
@@ -4584,7 +4596,53 @@ fn doctor(json_output: bool) -> Result<()> {
     println!("endpoint:  {}", config.model.base_url);
     println!("model:     {}", config.model.model);
     println!("security:  {:?}", config.security);
+    println!(
+        "local bin: {}",
+        if local_binary.as_ref().is_some_and(|path| path.is_file()) {
+            "present"
+        } else {
+            "missing"
+        }
+    );
+    println!(
+        "service:   {}",
+        if service["active"].as_bool().unwrap_or(false) {
+            "active"
+        } else if service["installed"].as_bool().unwrap_or(false) {
+            "installed but inactive"
+        } else {
+            "not installed"
+        }
+    );
     Ok(())
+}
+
+fn user_service_diagnostics() -> serde_json::Value {
+    let installed = dirs::config_dir()
+        .map(|path| path.join("systemd/user/tailscode-web.service").is_file())
+        .unwrap_or(false);
+    if !installed {
+        return json!({"installed": false, "active": false, "enabled": false});
+    }
+    let active = std::process::Command::new("systemctl")
+        .args([
+            "--user",
+            "show",
+            "tailscode-web.service",
+            "--property=ActiveState",
+            "--value",
+        ])
+        .output()
+        .ok()
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim() == "active")
+        .unwrap_or(false);
+    let enabled = std::process::Command::new("systemctl")
+        .args(["--user", "is-enabled", "tailscode-web.service"])
+        .output()
+        .ok()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+    json!({"installed": true, "active": active, "enabled": enabled})
 }
 
 fn policy_check(command: &str) -> Result<()> {

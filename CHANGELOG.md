@@ -40,6 +40,8 @@
   counts for monitoring.
 - Plugin audit storage now rotates on write and retains only the latest 500
   entries.
+- `tailscode doctor` now reports local-binary presence and read-only user-service
+  installed, active, and enabled state, including in `--json` output.
 - `tailscode update --local` now restarts the installed user web service after
   a successful binary update.
 - Local binary updates now stage and atomically swap the executable, avoiding a
