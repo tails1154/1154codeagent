@@ -100,7 +100,9 @@ overwriting newer changes.
 The Capabilities view shows the live provider, registered tools, MCP tools, and
 feature flags rather than assuming integrations are available.
 The Shell view runs user-entered commands through the configured TailsCode
-policy and workspace-CWD rules, with output labeled as untrusted.
+policy and workspace-CWD rules, with output labeled as untrusted. It keeps a
+bounded local history of the last 50 commands for datalist suggestions and
+keyboard recall; history is not sent to the agent.
 
 ## Commands
 
