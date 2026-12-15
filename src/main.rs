@@ -400,6 +400,7 @@ async fn get_capabilities(
         "tools": tools,
         "features": [
             "streaming", "reasoning_events", "markdown", "uploads", "sessions",
+            "streaming_session_checkpoint",
             "memory", "memory_ui", "mcp", "persistent_processes", "process_controls",
             "mcp_server_testing",
             "browser_reconnect", "keyboard_navigation",
@@ -1384,6 +1385,7 @@ async fn handle_web_socket(mut socket: WebSocket, config: Arc<RwLock<Config>>, s
             .send(Message::Text("\0STATUS streaming".into()))
             .await;
         let mut response_text = String::new();
+        let mut turn_saved = false;
         while let Some(chunk) = receiver.recv().await {
             let done = chunk == "\0DONE";
             let error = chunk.starts_with("\0ERROR ");
@@ -1422,15 +1424,43 @@ async fn handle_web_socket(mut socket: WebSocket, config: Arc<RwLock<Config>>, s
                     }
                     session.messages = conversation.clone();
                     let _ = save_session(&session);
+                    turn_saved = true;
                 }
                 if socket.send(Message::Text(chunk.into())).await.is_err() {
+                    if !turn_saved {
+                        save_partial_turn(
+                            &mut session,
+                            &conversation,
+                            is_bootstrap,
+                            &user_message,
+                            &response_text,
+                        );
+                    }
                     return;
                 }
                 break;
             }
             if socket.send(Message::Text(chunk.into())).await.is_err() {
+                if !turn_saved {
+                    save_partial_turn(
+                        &mut session,
+                        &conversation,
+                        is_bootstrap,
+                        &user_message,
+                        &response_text,
+                    );
+                }
                 return;
             }
+        }
+        if !turn_saved {
+            save_partial_turn(
+                &mut session,
+                &conversation,
+                is_bootstrap,
+                &user_message,
+                &response_text,
+            );
         }
     }
 }
@@ -1475,6 +1505,27 @@ fn save_session(session: &SessionRecord) -> Result<()> {
     }
     fs::write(path, serde_json::to_string_pretty(session)?)?;
     Ok(())
+}
+
+fn save_partial_turn(
+    session: &mut SessionRecord,
+    conversation: &[serde_json::Value],
+    is_bootstrap: bool,
+    user_message: &str,
+    response: &str,
+) {
+    let mut messages = conversation.to_vec();
+    if !is_bootstrap {
+        messages.push(json!({"role": "user", "content": user_message}));
+    }
+    if !response.is_empty() {
+        messages.push(json!({
+            "role": "assistant",
+            "content": format!("[stream interrupted]\n{response}")
+        }));
+    }
+    session.messages = messages;
+    let _ = save_session(session);
 }
 
 fn session_markdown(session: &SessionRecord) -> String {

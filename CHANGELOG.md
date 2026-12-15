@@ -6,6 +6,8 @@
 
 - Browser chat with WebSocket streaming, Markdown rendering, reasoning and
   tool activity, loaders, multiline input, file uploads, and agent-name labels.
+- Interrupted WebSocket turns are checkpointed into the current session instead
+  of disappearing when the connection closes mid-stream.
 - Guided arrow-key setup for llama-server and Codex app-server providers,
   model discovery, permission profiles, Exa configuration, provider testing,
   global installation, and service installation.
