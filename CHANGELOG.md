@@ -2,6 +2,35 @@
 
 ## Unreleased
 
-- Browser UI with WebSocket streaming, settings, tool activity, and memory.
-- llama-server and Codex app-server provider support.
-- Bootstrap workspace identity and untrusted-output boundaries.
+### Added
+
+- Browser chat with WebSocket streaming, Markdown rendering, reasoning and
+  tool activity, loaders, multiline input, file uploads, and agent-name labels.
+- Guided arrow-key setup for llama-server and Codex app-server providers,
+  model discovery, permission profiles, Exa configuration, provider testing,
+  global installation, and service installation.
+- Codex app-server bridging with TailsCode-owned workspace, shell, process,
+  memory, web, and MCP tools.
+- Dedicated file, shell, persistent-process, memory, Context.dev, Exa, and
+  MCP integrations with untrusted-output boundaries.
+- Saved chat sessions with generated titles, search, rename, pinning, trash,
+  Markdown/JSON export, and JSON import.
+- Browser Memory and Processes views, including durable notes, chat/memory
+  search, process stdin, output polling, and termination.
+- Health, capabilities, redacted diagnostics, memory, and process APIs.
+- Workspace bootstrap files, identity handling, skills installation, update
+  and uninstall commands, GitHub templates, CI, and project documentation.
+
+### Security
+
+- Standard, Hardened, and Allow All permission profiles.
+- Recursive forced deletion is redirected to the operating-system trash,
+  including under Allow All.
+- Workspace file operations reject symlink escapes unless the selected policy
+  explicitly allows arbitrary paths.
+- Provider-native Codex tools remain disabled so TailsCode controls execution.
+
+### Maintenance
+
+- Run `make verify` before publishing a change; it formats, checks, tests, and
+  builds the release binary.

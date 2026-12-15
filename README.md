@@ -5,7 +5,8 @@
 
 TailsCode is a local-first agentic coding harness written in Rust. It provides
 a browser chat UI with streamed responses, reasoning and tool activity,
-Markdown rendering, uploads, saved sessions, memory, and interactive setup.
+Markdown rendering, uploads, saved sessions, memory, interactive processes,
+and guided setup.
 
 ## Quick start
 
@@ -71,13 +72,14 @@ agent files such as `BOOTSTRAP.md`, `AGENTS.md`, `USER.md`, `SOUL.md`,
 `MEMORY.md`, daily `memory/*.md` notes, uploads, and installed skills.
 
 The browser UI saves chats under `~/.tailscode/sessions`, generates titles,
-lists, searches, renames, pins, Markdown/JSON exports, JSON imports, and can move individual chats to
-the operating-system trash. The browser also provides a Memory view for
-searching chats/Markdown memory and saving durable notes. The local server
-exposes `/api/health`, `/api/capabilities`, redacted `/api/diagnostics`, and
-`/api/memory/*` endpoints for integrations and service monitoring. The
-Processes view lists interactive agent processes, accepts stdin, and can
-terminate them.
+lists, searches, renames, pins, exports Markdown/JSON, imports JSON, and can
+move individual chats to the operating-system trash. Its Memory view searches
+chats and Markdown memory and saves durable notes. Its Processes view lists
+interactive agent processes, accepts stdin, and can terminate them.
+
+The local server exposes `/api/health`, `/api/capabilities`, redacted
+`/api/diagnostics`, `/api/memory/*`, and `/api/processes*` endpoints for local
+integrations and service monitoring.
 
 ## Commands
 
