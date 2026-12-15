@@ -625,9 +625,6 @@ async fn handle_web_socket(mut socket: WebSocket, config: Arc<RwLock<Config>>, s
             {
                 response_text.push_str(&chunk);
             }
-            if socket.send(Message::Text(chunk.into())).await.is_err() {
-                return;
-            }
             if done || error {
                 if done {
                     if !is_bootstrap {
@@ -660,7 +657,13 @@ async fn handle_web_socket(mut socket: WebSocket, config: Arc<RwLock<Config>>, s
                     session.messages = conversation.clone();
                     let _ = save_session(&session);
                 }
+                if socket.send(Message::Text(chunk.into())).await.is_err() {
+                    return;
+                }
                 break;
+            }
+            if socket.send(Message::Text(chunk.into())).await.is_err() {
+                return;
             }
         }
     }
