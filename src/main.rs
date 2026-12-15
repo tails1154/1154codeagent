@@ -74,6 +74,9 @@ struct SetupArgs {
     /// Model identifier sent to llama-server.
     #[arg(long, default_value = "local-model")]
     model: String,
+    /// Model provider to use for chat and agent runs.
+    #[arg(long, value_enum, default_value_t = ProviderKind::LlamaServer)]
+    provider: ProviderKind,
     /// Agent workspace directory.
     #[arg(long)]
     workspace: Option<PathBuf>,
@@ -100,9 +103,16 @@ struct Config {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct ModelConfig {
-    provider: String,
+    provider: ProviderKind,
     base_url: String,
     model: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "kebab-case")]
+enum ProviderKind {
+    LlamaServer,
+    CodexAppServer,
 }
 
 fn main() -> Result<()> {
@@ -132,7 +142,7 @@ fn chat(message: Option<&str>) -> Result<()> {
     }
     let system = workspace_context(&config.workspace)?;
     let user_message = message.unwrap_or_default();
-    let response = request_model(&config, &system, user_message)?;
+    let response = provider_turn(&config, &system, user_message)?;
     append_memory(&config.workspace, "user", user_message)?;
     append_memory(&config.workspace, "agent", &response)?;
     println!("{response}");
@@ -167,9 +177,119 @@ fn request_model(config: &Config, system: &str, message: &str) -> Result<String>
     Ok(content.to_owned())
 }
 
+fn provider_turn(config: &Config, system: &str, message: &str) -> Result<String> {
+    match config.model.provider {
+        ProviderKind::LlamaServer => request_model(config, system, message),
+        ProviderKind::CodexAppServer => codex_turn(config, system, message),
+    }
+}
+
+fn codex_turn(config: &Config, system: &str, message: &str) -> Result<String> {
+    use std::io::{BufRead, BufReader};
+    let mut child = std::process::Command::new("codex")
+        .arg("app-server")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .context("starting codex app-server; install the Codex CLI first")?;
+    let mut input = child
+        .stdin
+        .take()
+        .context("opening Codex app-server stdin")?;
+    let stdout = child
+        .stdout
+        .take()
+        .context("opening Codex app-server stdout")?;
+    let mut reader = BufReader::new(stdout);
+    let send = |writer: &mut std::process::ChildStdin, value: serde_json::Value| -> Result<()> {
+        writeln!(writer, "{}", serde_json::to_string(&value)?)?;
+        writer.flush()?;
+        Ok(())
+    };
+    send(
+        &mut input,
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": { "clientInfo": { "name": "tailscode", "version": env!("CARGO_PKG_VERSION") } }
+        }),
+    )?;
+    wait_for_response(&mut reader, 1)?;
+    send(
+        &mut input,
+        serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+    )?;
+    send(
+        &mut input,
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": 2, "method": "thread/start",
+            "params": {
+                "cwd": config.workspace,
+                "approvalPolicy": "on-request",
+                "sandbox": "workspace-write",
+                "baseInstructions": system
+            }
+        }),
+    )?;
+    let thread_response = wait_for_response(&mut reader, 2)?;
+    let thread_id = thread_response["result"]["thread"]["id"]
+        .as_str()
+        .context("Codex app-server did not return a thread id")?;
+    send(
+        &mut input,
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": 3, "method": "turn/start",
+            "params": { "threadId": thread_id, "input": [{ "type": "text", "text": message }] }
+        }),
+    )?;
+    let mut response = String::new();
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            break;
+        }
+        let value: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+        if value["method"] == "item/agentMessage/delta" {
+            if let Some(delta) = value["params"]["delta"].as_str() {
+                response.push_str(delta);
+            }
+        }
+        if value["method"] == "turn/completed" {
+            break;
+        }
+    }
+    let _ = child.kill();
+    if response.is_empty() {
+        anyhow::bail!("Codex app-server returned no assistant text");
+    }
+    Ok(response)
+}
+
+fn wait_for_response<R: std::io::BufRead>(reader: &mut R, id: u64) -> Result<serde_json::Value> {
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            anyhow::bail!("Codex app-server closed the connection");
+        }
+        let value: serde_json::Value = serde_json::from_str(&line)?;
+        if value["id"].as_u64() == Some(id) {
+            if value.get("error").is_some() {
+                anyhow::bail!("Codex app-server error: {}", value["error"]);
+            }
+            return Ok(value);
+        }
+    }
+}
+
 fn run_agent(task: &str) -> Result<()> {
     let config = load_config()?;
     let system = workspace_context(&config.workspace)?;
+    if matches!(config.model.provider, ProviderKind::CodexAppServer) {
+        let response = codex_turn(&config, &system, task)?;
+        append_memory(&config.workspace, "agent", &response)?;
+        println!("{response}");
+        return Ok(());
+    }
     let mut messages = vec![
         serde_json::json!({ "role": "system", "content": system }),
         serde_json::json!({ "role": "user", "content": task }),
@@ -337,7 +457,7 @@ fn tui_loop(config: &Config, stdout: &mut io::Stdout) -> Result<()> {
     let mut input = String::new();
     let mut transcript: Vec<(String, String)> = Vec::new();
     if !config.workspace.join(".bootstrap-complete").exists() {
-        let intro = request_model(
+        let intro = provider_turn(
             config,
             &workspace_context(&config.workspace)?,
             "Read BOOTSTRAP.md and introduce yourself to the user. Ask only the questions it requests.",
@@ -361,7 +481,7 @@ fn tui_loop(config: &Config, stdout: &mut io::Stdout) -> Result<()> {
                     KeyCode::Enter if !input.trim().is_empty() => {
                         let message = std::mem::take(&mut input);
                         transcript.push(("you".into(), message.clone()));
-                        let response = request_model(
+                        let response = provider_turn(
                             config,
                             &workspace_context(&config.workspace)?,
                             &message,
@@ -527,7 +647,7 @@ fn setup(args: SetupArgs) -> Result<()> {
         workspace: workspace.clone(),
         security: args.security,
         model: ModelConfig {
-            provider: "llama-server".into(),
+            provider: args.provider,
             base_url: args.llama_url,
             model: args.model,
         },
@@ -578,7 +698,7 @@ fn doctor() -> Result<()> {
     let config: Config = toml::from_str(&contents).context("parsing config.toml")?;
     println!("agent:     {}", config.agent_name);
     println!("workspace: {}", config.workspace.display());
-    println!("provider:  {}", config.model.provider);
+    println!("provider:  {:?}", config.model.provider);
     println!("endpoint:  {}", config.model.base_url);
     println!("model:     {}", config.model.model);
     println!("security:  {:?}", config.security);
