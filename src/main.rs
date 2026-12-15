@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use axum::{
     Json, Router,
     extract::{
-        Multipart, Query, State, WebSocketUpgrade,
+        Multipart, Path as AxumPath, Query, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
     http::StatusCode,
@@ -291,6 +291,7 @@ fn web(bind: &str) -> Result<()> {
             .route("/api/test", axum::routing::post(test_provider))
             .route("/api/upload", axum::routing::post(upload_file))
             .route("/api/sessions", get(list_sessions))
+            .route("/api/sessions/:id", axum::routing::delete(delete_session))
             .with_state(config);
         let listener = tokio::net::TcpListener::bind(address).await?;
         axum::serve(listener, app)
@@ -336,6 +337,28 @@ async fn list_sessions() -> Result<Json<Vec<SessionRecord>>, (StatusCode, String
     }
     sessions.sort_by(|left, right| right.id.cmp(&left.id));
     Ok(Json(sessions))
+}
+
+async fn delete_session(
+    AxumPath(id): AxumPath<String>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let path =
+        session_path(&id).ok_or((StatusCode::BAD_REQUEST, "invalid session id".to_owned()))?;
+    if !path.exists() {
+        return Err((StatusCode::NOT_FOUND, "session not found".to_owned()));
+    }
+    let status = std::process::Command::new("gio")
+        .arg("trash")
+        .arg(&path)
+        .status()
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    if !status.success() {
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not move session to trash".to_owned(),
+        ));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn get_config(
@@ -827,7 +850,7 @@ $('chatForm').onsubmit=e=>{e.preventDefault();let x=input.value.trim();if(!x||ws
 $('attach').onclick=()=>$('file').click();$('file').onchange=()=>{let file=$('file').files[0];if(!file)return;let data=new FormData();data.append('file',file);status('Uploading '+file.name+'...');fetch('/api/upload',{method:'POST',body:data}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(x=>status('Uploaded '+x.uploaded.join(', '))).catch(e=>status('Upload failed: '+e.message))};
 function show(which){$('chatView').classList.toggle('active',which==='chat');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?agentDisplay+' — Chat':'Settings';if(which==='chat')input.focus()}
 $('chatTab').onclick=()=>show('chat');$('settingsTab').onclick=()=>show('settings');$('back').onclick=()=>show('chat');
-function loadSessions(){fetch('/api/sessions').then(r=>r.json()).then(items=>{$('sessionList').replaceChildren(...items.map(s=>{let b=document.createElement('button');b.textContent=s.title||s.id;b.onclick=()=>location.href='?session='+encodeURIComponent(s.id);return b}))}).catch(()=>{})}
+function loadSessions(){fetch('/api/sessions').then(r=>r.json()).then(items=>{$('sessionList').replaceChildren(...items.map(s=>{let row=document.createElement('div');row.style.display='flex';row.style.gap='4px';let b=document.createElement('button');b.textContent=s.title||s.id;b.title='Open chat';b.style.flex='1';b.onclick=()=>location.href='?session='+encodeURIComponent(s.id);let del=document.createElement('button');del.className='button';del.textContent='×';del.title='Delete chat';del.style.padding='4px 9px';del.onclick=event=>{event.stopPropagation();if(!confirm('Move this chat to the system trash?'))return;del.disabled=true;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'DELETE'}).then(r=>{if(!r.ok)throw Error('delete failed');if(sessionId===s.id)location.href='/';else loadSessions()}).catch(()=>{del.disabled=false;alert('Could not delete this chat')})};row.append(b,del);return row}))}).catch(()=>{})}
 $('newChat').onclick=()=>location.href='/';loadSessions();
 function loadModels(){fetch('/api/models').then(r=>r.json()).then(items=>{$('models').replaceChildren(...items.map(x=>{let o=document.createElement('option');o.value=x;return o}))}).catch(()=>{})}
 $('provider').onchange=loadModels;loadModels();
