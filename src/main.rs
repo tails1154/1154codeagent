@@ -312,6 +312,66 @@ fn chat(message: Option<&str>, use_tui: bool) -> Result<()> {
     Ok(())
 }
 
+fn web_router(config: Arc<RwLock<Config>>) -> Router {
+    Router::new()
+        .route("/", get(web_index))
+        .route("/ws", get(web_socket))
+        .route("/api/health", get(get_health))
+        .route("/api/capabilities", get(get_capabilities))
+        .route("/api/diagnostics", get(get_diagnostics))
+        .route("/api/memory/search", get(search_memory_api))
+        .route("/api/memory", axum::routing::post(save_memory_api))
+        .route("/api/mcp/test", axum::routing::post(test_mcp_api))
+        .route("/api/skills", get(list_skills_api))
+        .route(
+            "/api/skills/install",
+            axum::routing::post(install_skill_api),
+        )
+        .route("/api/plugins", get(list_plugins_api))
+        .route(
+            "/api/plugins/install",
+            axum::routing::post(install_plugin_api),
+        )
+        .route(
+            "/api/plugins/update",
+            axum::routing::post(update_plugin_bundle_api),
+        )
+        .route("/api/plugins/test", axum::routing::post(test_plugin_api))
+        .route("/api/plugins/logs", get(plugin_logs_api))
+        .route(
+            "/api/plugins/{name}",
+            axum::routing::patch(update_plugin_api).delete(remove_plugin_api),
+        )
+        .route("/api/files", get(list_files_api).post(write_file_api))
+        .route("/api/files/trash", axum::routing::post(trash_file_api))
+        .route("/api/shell", axum::routing::post(run_shell_api))
+        .route(
+            "/api/processes",
+            get(list_processes_api)
+                .post(start_process_api)
+                .delete(clear_exited_processes_api),
+        )
+        .route(
+            "/api/processes/{id}",
+            axum::routing::post(write_process_api).delete(terminate_process_api),
+        )
+        .route("/api/config", get(get_config).post(update_config))
+        .route("/api/models", get(get_models))
+        .route("/api/test", axum::routing::post(test_provider))
+        .route("/api/upload", axum::routing::post(upload_file))
+        .route("/api/sessions", get(list_sessions))
+        .route("/api/sessions/search", get(search_sessions))
+        .route("/api/sessions/import", axum::routing::post(import_session))
+        .route(
+            "/api/sessions/{id}",
+            get(get_session)
+                .patch(update_session)
+                .delete(delete_session),
+        )
+        .route("/api/sessions/{id}/export", get(export_session))
+        .with_state(config)
+}
+
 fn web(bind: &str) -> Result<()> {
     let state = state_dir()?;
     let config_path = state.join("config.toml");
@@ -344,63 +404,7 @@ fn web(bind: &str) -> Result<()> {
         .context("starting web runtime")?;
     println!("TailsCode web UI: http://{bind}");
     runtime.block_on(async move {
-        let app = Router::new()
-            .route("/", get(web_index))
-            .route("/ws", get(web_socket))
-            .route("/api/health", get(get_health))
-            .route("/api/capabilities", get(get_capabilities))
-            .route("/api/diagnostics", get(get_diagnostics))
-            .route("/api/memory/search", get(search_memory_api))
-            .route("/api/memory", axum::routing::post(save_memory_api))
-            .route("/api/mcp/test", axum::routing::post(test_mcp_api))
-            .route("/api/skills", get(list_skills_api))
-            .route(
-                "/api/skills/install",
-                axum::routing::post(install_skill_api),
-            )
-            .route("/api/plugins", get(list_plugins_api))
-            .route(
-                "/api/plugins/install",
-                axum::routing::post(install_plugin_api),
-            )
-            .route(
-                "/api/plugins/update",
-                axum::routing::post(update_plugin_bundle_api),
-            )
-            .route("/api/plugins/test", axum::routing::post(test_plugin_api))
-            .route("/api/plugins/logs", get(plugin_logs_api))
-            .route(
-                "/api/plugins/{name}",
-                axum::routing::patch(update_plugin_api).delete(remove_plugin_api),
-            )
-            .route("/api/files", get(list_files_api).post(write_file_api))
-            .route("/api/files/trash", axum::routing::post(trash_file_api))
-            .route("/api/shell", axum::routing::post(run_shell_api))
-            .route(
-                "/api/processes",
-                get(list_processes_api)
-                    .post(start_process_api)
-                    .delete(clear_exited_processes_api),
-            )
-            .route(
-                "/api/processes/{id}",
-                axum::routing::post(write_process_api).delete(terminate_process_api),
-            )
-            .route("/api/config", get(get_config).post(update_config))
-            .route("/api/models", get(get_models))
-            .route("/api/test", axum::routing::post(test_provider))
-            .route("/api/upload", axum::routing::post(upload_file))
-            .route("/api/sessions", get(list_sessions))
-            .route("/api/sessions/search", get(search_sessions))
-            .route("/api/sessions/import", axum::routing::post(import_session))
-            .route(
-                "/api/sessions/{id}",
-                get(get_session)
-                    .patch(update_session)
-                    .delete(delete_session),
-            )
-            .route("/api/sessions/{id}/export", get(export_session))
-            .with_state(config);
+        let app = web_router(config);
         let listener = tokio::net::TcpListener::bind(address).await?;
         axum::serve(listener, app)
             .await
@@ -2618,6 +2622,11 @@ mod approval_tests {
             bootstrap_started: false,
             mcp_servers: Vec::new(),
         }
+    }
+
+    #[test]
+    fn web_router_accepts_all_parameterized_api_routes() {
+        let _router = web_router(Arc::new(RwLock::new(config(SecurityProfile::Standard))));
     }
 
     #[test]

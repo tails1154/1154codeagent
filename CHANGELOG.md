@@ -12,6 +12,8 @@
 - Updated all parameterized web API routes to Axum’s current `{name}` capture
   syntax so release builds start successfully instead of panicking at router
   construction.
+- Added a router-construction regression test covering the full web API route
+  table.
 
 ### Added
 
