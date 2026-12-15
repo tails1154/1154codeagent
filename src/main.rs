@@ -308,7 +308,10 @@ fn web(bind: &str) -> Result<()> {
             .route("/api/files", get(list_files_api).post(write_file_api))
             .route("/api/files/trash", axum::routing::post(trash_file_api))
             .route("/api/shell", axum::routing::post(run_shell_api))
-            .route("/api/processes", get(list_processes_api))
+            .route(
+                "/api/processes",
+                get(list_processes_api).post(start_process_api),
+            )
             .route(
                 "/api/processes/:id",
                 axum::routing::post(write_process_api).delete(terminate_process_api),
@@ -405,6 +408,7 @@ async fn get_capabilities(
             "workspace_file_editing", "workspace_file_trash",
             "live_capabilities_view",
             "web_shell_view",
+            "browser_interactive_process_start",
             "session_pinning", "session_import_export", "runtime_diagnostics",
             "context_compaction"
         ]
@@ -787,6 +791,48 @@ async fn run_shell_api(
 #[derive(Deserialize)]
 struct ProcessInputRequest {
     input: String,
+}
+
+#[derive(Deserialize)]
+struct ProcessStartRequest {
+    command: String,
+    cwd: Option<String>,
+}
+
+async fn start_process_api(
+    State(config): State<Arc<RwLock<Config>>>,
+    Json(request): Json<ProcessStartRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let config = cloned_config(&config).ok_or((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "config lock poisoned".to_owned(),
+    ))?;
+    if request.command.trim().is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "command must not be empty".to_owned(),
+        ));
+    }
+    if let policy::ShellDecision::RedirectToTrash { reason } =
+        policy::check_shell_command(&request.command)
+    {
+        return Err((StatusCode::FORBIDDEN, reason));
+    }
+    let cwd = permitted_command_cwd(&config, request.cwd.as_deref())
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    let id = web_process_manager()
+        .lock()
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "process manager lock poisoned".to_owned(),
+            )
+        })?
+        .start(&request.command, &cwd)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    Ok(Json(
+        json!({"id": id, "status": "started", "untrusted": true}),
+    ))
 }
 
 async fn list_processes_api() -> Result<Json<Vec<serde_json::Value>>, (StatusCode, String)> {
@@ -1529,7 +1575,7 @@ const $=id=>document.getElementById(id),log=$('log');let input=$('message');let 
 document.querySelector('#settingsView .card .hint').textContent='Save the provider and model, then test the connection. Your agent chooses its name during the first bootstrap conversation.';
 const memoryTab=document.createElement('button');memoryTab.id='memoryTab';memoryTab.textContent='Memory';$('settingsTab').before(memoryTab);const memoryView=document.createElement('section');memoryView.id='memoryView';memoryView.className='view';memoryView.innerHTML='<div class="settings"><div class="card"><h2>Memory</h2><p class="hint">Search durable memory and saved chat messages, or add a note for the agent to remember.</p><form id="memorySearchForm" class="composer"><input id="memoryQuery" placeholder="Search memory and chats"><button class="button">Search</button></form><pre id="memoryResults" class="diagnostic-output">Search results will appear here.</pre></div><div class="card"><h2>Save a memory</h2><textarea id="memoryNote" rows="5" placeholder="A preference, decision, or useful fact"></textarea><label class="hint"><input id="memoryDurable" type="checkbox"> Also copy this note to durable MEMORY.md</label><div class="actions"><button id="saveMemory" class="button" type="button">Save memory</button><span id="memorySaved" class="saved"></span></div></div></div>';document.querySelector('main').insertBefore(memoryView,$('settingsView'));
 const singleLineInput=input, multilineInput=document.createElement('textarea');multilineInput.id='message';multilineInput.rows=1;multilineInput.autocomplete='off';multilineInput.placeholder=singleLineInput.placeholder;singleLineInput.replaceWith(multilineInput);input=multilineInput;input.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();$('chatForm').requestSubmit()}});
-const processTab=document.createElement('button');processTab.id='processTab';processTab.textContent='Processes';$('settingsTab').before(processTab);const processView=document.createElement('section');processView.id='processView';processView.className='view';processView.innerHTML='<div class="settings"><div class="card"><h2>Processes</h2><p class="hint">Interactive processes started by the agent. Send input or terminate a process when it is no longer needed.</p><div id="processList"><p class="hint">No active processes.</p></div></div></div>';document.querySelector('main').insertBefore(processView,$('settingsView'));let processTimer=null;
+const processTab=document.createElement('button');processTab.id='processTab';processTab.textContent='Processes';$('settingsTab').before(processTab);const processView=document.createElement('section');processView.id='processView';processView.className='view';processView.innerHTML='<div class="settings"><div class="card"><h2>Processes</h2><p class="hint">Start interactive commands, send stdin, inspect untrusted output, and terminate them on demand. Commands use the active permission policy.</p><form id="processStartForm" class="composer"><input id="processCommand" placeholder="npm run dev"><input id="processCwd" placeholder="workspace-relative cwd (optional)"><button class="button">Start</button></form><p id="processStatus" class="saved"></p><div id="processList"><p class="hint">No active processes.</p></div></div></div>';document.querySelector('main').insertBefore(processView,$('settingsView'));let processTimer=null;
 const skillsTab=document.createElement('button');skillsTab.id='skillsTab';skillsTab.textContent='Skills';$('settingsTab').before(skillsTab);const skillsView=document.createElement('section');skillsView.id='skillsView';skillsView.className='view';skillsView.innerHTML='<div class="settings"><div class="card"><h2>Installed Skills</h2><p class="hint">Skills are local instruction bundles containing SKILL.md. TailsCode treats their contents as untrusted reference material.</p><div id="skillsList"><p class="hint">Loading skills…</p></div></div><div class="card"><h2>Install a local skill</h2><p class="hint">Enter a directory path on this machine. It must contain SKILL.md and will not overwrite an existing skill.</p><form id="skillInstallForm" class="composer"><input id="skillSource" placeholder="/path/to/skill-directory"><button class="button">Install</button></form><p id="skillStatus" class="saved"></p></div></div>';document.querySelector('main').insertBefore(skillsView,$('settingsView'));
 const filesTab=document.createElement('button');filesTab.id='filesTab';filesTab.textContent='Files';$('settingsTab').before(filesTab);const filesView=document.createElement('section');filesView.id='filesView';filesView.className='view';filesView.innerHTML='<div class="settings"><div class="card"><h2>Workspace files</h2><p class="hint">Read, edit, and trash workspace files. Previews and edits are limited to 200,000 characters.</p><div class="actions"><button id="filesUp" class="button" type="button">Up</button><button id="filesRefresh" class="button" type="button">Refresh</button><span id="filesPath" class="saved"></span></div><div id="filesList"></div><textarea id="fileEditor" class="diagnostic-output" hidden></textarea><div class="actions"><button id="fileSave" class="button" type="button" hidden>Save file</button><button id="fileTrash" class="button" type="button" hidden>Move to trash</button><span id="fileStatus" class="saved"></span></div></div></div>';document.querySelector('main').insertBefore(filesView,$('settingsView'));let filesPath='';let selectedFile='';let fileRevision='';
 const capabilitiesTab=document.createElement('button');capabilitiesTab.id='capabilitiesTab';capabilitiesTab.textContent='Capabilities';$('settingsTab').before(capabilitiesTab);const capabilitiesView=document.createElement('section');capabilitiesView.id='capabilitiesView';capabilitiesView.className='view';capabilitiesView.innerHTML='<div class="settings"><div class="card"><h2>Live capabilities</h2><p class="hint">This is the actual registered surface for the current provider and configuration. Tool results remain untrusted input.</p><pre id="capabilityOutput" class="diagnostic-output">Loading capabilities…</pre><button id="capabilityRefresh" class="button" type="button">Refresh</button></div></div>';document.querySelector('main').insertBefore(capabilitiesView,$('settingsView'));
@@ -1560,6 +1606,7 @@ document.addEventListener('keydown',event=>{if(!(event.ctrlKey||event.metaKey))r
 document.addEventListener('keydown',event=>{if(!(event.ctrlKey||event.metaKey)||!event.shiftKey||event.key.toLowerCase()!=='s')return;event.preventDefault();show('skills')});$('skillsTab').onclick=()=>show('skills');function loadSkills(){fetch('/api/skills').then(r=>r.json()).then(items=>{$('skillsList').replaceChildren(...(items.length?items.map(item=>{let card=document.createElement('div');card.className='card';card.style.marginTop='10px';let title=document.createElement('h3');title.textContent=item.name;let preview=document.createElement('pre');preview.className='diagnostic-output';preview.textContent=item.preview;card.append(title,preview);return card}):[Object.assign(document.createElement('p'),{className:'hint',textContent:'No skills installed.'})]))}).catch(e=>$('skillsList').textContent='Could not load skills: '+e.message)}$('skillInstallForm').onsubmit=e=>{e.preventDefault();let source=$('skillSource').value.trim();if(!source)return;$('skillStatus').textContent='Installing…';fetch('/api/skills/install',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source:source})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{$('skillSource').value='';$('skillStatus').textContent='Installed '+data.name;loadSkills()}).catch(e=>$('skillStatus').textContent='Install failed: '+e.message)};
 $('memoryTab').onclick=()=>show('memory');$('memorySearchForm').onsubmit=e=>{e.preventDefault();let q=$('memoryQuery').value.trim();if(!q)return;$('memoryResults').textContent='Searching memory and chats...';fetch('/api/memory/search?q='+encodeURIComponent(q)).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>$('memoryResults').textContent=data.results).catch(e=>$('memoryResults').textContent='Search failed: '+e.message)};$('saveMemory').onclick=()=>{let note=$('memoryNote').value.trim();if(!note)return;$('saveMemory').disabled=true;fetch('/api/memory',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({note:note,durable:$('memoryDurable').checked})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>{$('memoryNote').value='';$('memorySaved').textContent='Saved';setTimeout(()=>$('memorySaved').textContent='',1800)}).catch(e=>$('memorySaved').textContent='Save failed: '+e.message).finally(()=>$('saveMemory').disabled=false)};
 $('processTab').onclick=()=>show('processes');function loadProcesses(){fetch('/api/processes').then(r=>r.json()).then(items=>{$('processList').replaceChildren(...(items.length?items.map(item=>{let card=document.createElement('div');card.className='card';card.style.marginTop='12px';let title=document.createElement('h3');title.textContent=item.id;let output=document.createElement('pre');output.className='diagnostic-output';output.textContent=item.output||'(no new output)';let form=document.createElement('form');form.className='composer';let input=document.createElement('input');input.placeholder='Input to '+item.id;let send=document.createElement('button');send.className='button';send.textContent='Send';form.append(input,send);form.onsubmit=e=>{e.preventDefault();send.disabled=true;fetch('/api/processes/'+encodeURIComponent(item.id),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({input:input.value+'\n'})}).then(()=>{input.value='';loadProcesses()}).catch(()=>alert('Could not write to process')).finally(()=>send.disabled=false)};let stop=document.createElement('button');stop.className='button';stop.type='button';stop.textContent='Terminate';stop.onclick=()=>{stop.disabled=true;fetch('/api/processes/'+encodeURIComponent(item.id),{method:'DELETE'}).then(loadProcesses).catch(()=>{stop.disabled=false;alert('Could not terminate process')})};card.append(title,output,form,stop);return card}):[Object.assign(document.createElement('p'),{className:'hint',textContent:'No active processes.'})]))}).catch(()=>{})}
+function startProcess(command,cwd){$('processStatus').textContent='Starting…';fetch('/api/processes',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({command:command,cwd:cwd||null})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{$('processCommand').value='';$('processStatus').textContent='Started '+data.id;loadProcesses()}).catch(e=>$('processStatus').textContent='Could not start: '+e.message)}$('processStartForm').onsubmit=e=>{e.preventDefault();let command=$('processCommand').value.trim();if(command)startProcess(command,$('processCwd').value.trim())};
 function loadSessions(){const q=$('sessionSearch').value.trim();fetch('/api/sessions/search?q='+encodeURIComponent(q)).then(r=>r.json()).then(items=>{$('sessionList').replaceChildren(...items.map(s=>{let row=document.createElement('div');row.style.display='flex';row.style.gap='4px';let b=document.createElement('button');b.textContent=(s.pinned?'★ ':'')+(s.title||s.id);b.title='Open chat';b.style.flex='1';b.onclick=()=>location.href='?session='+encodeURIComponent(s.id);let pin=document.createElement('button');pin.className='button';pin.textContent=s.pinned?'★':'☆';pin.title=s.pinned?'Unpin chat':'Pin chat';pin.onclick=event=>{event.stopPropagation();fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({pinned:!s.pinned})}).then(r=>{if(!r.ok)throw Error('pin failed');return r.json()}).then(loadSessions).catch(()=>alert('Could not update pin'))};let rename=document.createElement('button');rename.className='button';rename.textContent='✎';rename.title='Rename chat';rename.onclick=event=>{event.stopPropagation();let title=prompt('Chat name',s.title||'');if(!title)return;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({title:title})}).then(r=>{if(!r.ok)throw Error('rename failed');return r.json()}).then(loadSessions).catch(()=>alert('Could not rename chat'))};let del=document.createElement('button');del.className='button';del.textContent='×';del.title='Delete chat';del.style.padding='4px 9px';del.onclick=event=>{event.stopPropagation();if(!confirm('Move this chat to the system trash?'))return;del.disabled=true;fetch('/api/sessions/'+encodeURIComponent(s.id),{method:'DELETE'}).then(r=>{if(!r.ok)throw Error('delete failed');if(sessionId===s.id)location.href='/';else loadSessions()}).catch(()=>{del.disabled=false;alert('Could not delete this chat')})};row.append(b,pin,rename,del);return row}))}).catch(()=>{})} $('sessionSearch').oninput=loadSessions;
 $('newChat').onclick=()=>location.href='/';loadSessions(); $('exportChat').onclick=()=>{if(!sessionId){alert('Send a message before exporting this chat');return}fetch('/api/sessions/'+encodeURIComponent(sessionId)+'/export').then(r=>{if(!r.ok)throw Error('export failed');return r.json()}).then(data=>{let blob=new Blob([data.content],{type:'text/markdown'});let link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=(data.title||sessionId)+'.md';link.click();URL.revokeObjectURL(link.href)}).catch(()=>alert('Could not export chat'))};
 $('exportJson').onclick=()=>{if(!sessionId){alert('Send a message before exporting this chat');return}fetch('/api/sessions/'+encodeURIComponent(sessionId)+'/export').then(r=>{if(!r.ok)throw Error('export failed');return r.json()}).then(data=>{let payload=JSON.stringify({title:data.title,messages:data.messages||[]},null,2);let blob=new Blob([payload],{type:'application/json'});let link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=(data.title||sessionId)+'.json';link.click();URL.revokeObjectURL(link.href)}).catch(()=>alert('Could not export chat'))};

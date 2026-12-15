@@ -31,6 +31,8 @@
 - `tailscode doctor --json` for redacted machine-readable diagnostics.
 - Browser Shell view using the same policy and workspace-CWD enforcement as the
   agent shell tool.
+- Browser Processes view can now start interactive commands through the same
+  policy and workspace-CWD enforcement, then send stdin or terminate them.
 - Workspace bootstrap files, identity handling, skills installation, update
   and uninstall commands, GitHub templates, CI, and project documentation.
 

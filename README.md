@@ -76,7 +76,8 @@ The browser UI saves chats under `~/.tailscode/sessions`, generates titles,
 lists, searches, renames, pins, exports Markdown/JSON, imports JSON, and can
 move individual chats to the operating-system trash. Its Memory view searches
 chats and Markdown memory and saves durable notes. Its Processes view lists
-interactive agent processes, accepts stdin, and can terminate them.
+interactive agent processes, can start policy-checked commands, accepts stdin,
+and can terminate them.
 
 The local server exposes `/api/health`, `/api/capabilities`, redacted
 `/api/diagnostics`, `/api/memory/*`, and `/api/processes*` endpoints for local
