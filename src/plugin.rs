@@ -167,7 +167,7 @@ pub fn remove(name: &str, state: &Path) -> Result<()> {
     if !path.is_dir() {
         anyhow::bail!("plugin is not installed: {name}");
     }
-    fs::remove_dir_all(path)?;
+    trash_path(&path)?;
     Ok(())
 }
 
@@ -195,7 +195,10 @@ pub fn update(source: &Path, state: &Path) -> Result<String> {
         .unwrap_or_default()
         .as_nanos();
     let temporary = root.join(format!(".{}.update-{suffix}", manifest.name));
-    let backup = root.join(format!(".{}.backup-{suffix}", manifest.name));
+    let backup = root.parent().unwrap_or(&root).join(format!(
+        ".tailscode-plugin-backup-{}-{suffix}",
+        manifest.name
+    ));
     copy_directory(source, &temporary)?;
     fs::rename(&destination, &backup)?;
     if let Err(error) = fs::rename(&temporary, &destination) {
@@ -203,7 +206,12 @@ pub fn update(source: &Path, state: &Path) -> Result<String> {
         let _ = fs::remove_dir_all(&temporary);
         return Err(error.into());
     }
-    fs::remove_dir_all(backup)?;
+    if let Err(error) = trash_path(&backup) {
+        eprintln!(
+            "updated plugin {}, but could not trash the previous copy: {error:#}",
+            manifest.name
+        );
+    }
     Ok(manifest.name)
 }
 
@@ -464,6 +472,21 @@ fn valid_name(name: &str) -> Result<&str> {
         anyhow::bail!("plugin names must be 1-64 ASCII letters, numbers, '-' or '_'");
     }
     Ok(name)
+}
+
+fn trash_path(path: &Path) -> Result<()> {
+    let status = Command::new("gio")
+        .arg("trash")
+        .arg(path)
+        .status()
+        .with_context(|| format!("moving {} to the operating-system trash", path.display()))?;
+    if !status.success() {
+        anyhow::bail!(
+            "gio could not move {} to the operating-system trash",
+            path.display()
+        );
+    }
+    Ok(())
 }
 
 fn copy_directory(source: &Path, destination: &Path) -> Result<()> {
