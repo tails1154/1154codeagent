@@ -129,6 +129,13 @@ enum PluginsCommand {
     Install { source: PathBuf },
     /// Atomically replace an installed plugin from a local directory.
     Update { source: PathBuf },
+    /// Invoke one plugin tool directly with JSON arguments.
+    Test {
+        name: String,
+        tool: String,
+        #[arg(long, default_value = "{}")]
+        arguments: String,
+    },
     /// Remove an installed plugin.
     Remove { name: String },
     /// Enable an installed plugin.
@@ -340,6 +347,7 @@ fn web(bind: &str) -> Result<()> {
                 "/api/plugins/update",
                 axum::routing::post(update_plugin_bundle_api),
             )
+            .route("/api/plugins/test", axum::routing::post(test_plugin_api))
             .route(
                 "/api/plugins/:name",
                 axum::routing::patch(update_plugin_api).delete(remove_plugin_api),
@@ -457,6 +465,7 @@ async fn get_capabilities(
             "mcp_server_testing",
             "local_plugin_manifests",
             "plugin_tool_protocol",
+            "plugin_testing",
             "browser_reconnect", "keyboard_navigation",
             "skills_ui",
             "workspace_file_browser",
@@ -546,6 +555,14 @@ struct PluginInstallRequest {
 #[derive(Deserialize)]
 struct PluginStateRequest {
     enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct PluginTestRequest {
+    name: String,
+    tool: String,
+    #[serde(default)]
+    arguments: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -734,6 +751,21 @@ async fn update_plugin_bundle_api(
     let name = plugin::update(Path::new(request.source.trim()), &state)
         .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
     Ok(Json(json!({"name": name, "status": "updated"})))
+}
+
+async fn test_plugin_api(
+    Json(request): Json<PluginTestRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let state = state_dir().map_err(internal_error)?;
+    let qualified = plugin::qualified_name(&request.name, &request.tool);
+    let output = plugin::call(&state, &qualified, &request.arguments)
+        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    Ok(Json(json!({
+        "name": request.name,
+        "tool": request.tool,
+        "untrusted": true,
+        "output": output
+    })))
 }
 
 async fn remove_plugin_api(
@@ -4359,6 +4391,17 @@ fn plugins(command: PluginsCommand) -> Result<()> {
         PluginsCommand::Update { source } => {
             let name = plugin::update(&source, &state)?;
             println!("Updated plugin: {name}");
+        }
+        PluginsCommand::Test {
+            name,
+            tool,
+            arguments,
+        } => {
+            let arguments: serde_json::Value = serde_json::from_str(&arguments)
+                .context("plugin test arguments must be valid JSON")?;
+            let qualified = plugin::qualified_name(&name, &tool);
+            let output = plugin::call(&state, &qualified, &arguments)?;
+            println!("untrusted plugin output:\n{output}");
         }
         PluginsCommand::Remove { name } => {
             plugin::remove(&name, &state)?;

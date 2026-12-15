@@ -97,6 +97,9 @@ disable example`. Plugins run with the TailsCode
 user's permissions, so installation is an explicit trust decision. Their
 output is untrusted, bounded, and never treated as instructions.
 Each invocation is bounded to two minutes and output is capped at 1 MiB.
+Use `tailscode plugins test NAME TOOL --arguments '{"key":"value"}'` to
+exercise a tool directly; the browser/API equivalent is
+`POST /api/plugins/test`.
 
 ## Workspace and memory
 

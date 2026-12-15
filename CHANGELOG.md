@@ -17,6 +17,8 @@
   plugin commands are also prevented from escaping their installed bundle.
 - Added atomic local plugin updates through the CLI and `/api/plugins/update`,
   preserving the existing bundle if the replacement cannot be installed.
+- Added direct plugin tool testing through the CLI and `/api/plugins/test`,
+  with explicit JSON arguments and untrusted-result labeling.
 - Browser chat with WebSocket streaming, Markdown rendering, reasoning and
   tool activity, loaders, multiline input, file uploads, and agent-name labels.
 - Interrupted WebSocket turns are checkpointed into the current session instead
