@@ -126,6 +126,7 @@ The Settings runtime card can also start, restart, or stop the installed user
 service without leaving the browser.
 Unsent chat drafts are saved per session in the browser and restored after a
 refresh; they are removed when the message is submitted.
+Restored drafts can be discarded with one click.
 If the WebSocket disconnects, the UI exposes a Reconnect button alongside its
 bounded automatic retry indicator.
 Rendered chat messages also have a Copy action for quickly reusing responses
