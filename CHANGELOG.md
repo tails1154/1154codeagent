@@ -4,6 +4,11 @@
 
 ### Added
 
+- Added `setup.sh`, which installs the latest GitHub release to
+  `/usr/local/bin/tailscode` and launches interactive setup, with a
+  `--from-source` development fallback.
+- Added tagged-release automation for Linux release binaries.
+
 - Added a browser profile card for the user's preferred name, detail level, and
   timezone. It persists locally in `USER.md` and is available from Memory.
 - Added browser controls for starting, restarting, and stopping the installed

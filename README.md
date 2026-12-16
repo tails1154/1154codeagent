@@ -11,9 +11,12 @@ and guided setup.
 ## Quick start
 
 ```sh
-cargo build --release
-./target/release/tailscode setup
+curl -fsSL https://raw.githubusercontent.com/tails1154/tailscode/main/setup.sh | bash
 ```
+
+The installer downloads the latest GitHub release, installs
+`/usr/local/bin/tailscode`, and starts interactive setup. From a source
+checkout, use `./setup.sh --from-source` instead.
 
 Setup uses an arrow-key selector to configure the AI provider, discover and
 select a model, choose the permission mode, optionally save an Exa API key,
