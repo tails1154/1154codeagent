@@ -23,6 +23,15 @@ installer is intended for Linux.
 On Windows, choosing yes for the setup service prompt creates and starts a
 per-user `TailsCode` Task Scheduler task that runs at logon.
 
+For Windows PowerShell, download and run the installer script:
+
+```powershell
+irm https://github.com/tails1154/tailscode/releases/latest/download/install.ps1 | iex
+```
+
+It installs the binary under `%LOCALAPPDATA%\TailsCode\bin`, adds that folder
+to the user `PATH`, and tells you to run `tailscode setup` in a new terminal.
+
 Setup uses an arrow-key selector to configure the AI provider, discover and
 select a model, choose the permission mode, optionally save an Exa API key,
 and verify the connection with an `OK` handshake. It then prepares the

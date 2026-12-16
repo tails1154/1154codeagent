@@ -1,11 +1,11 @@
 # Changelog
 
-## 1.1.1 — 2026-12-16
+## 1.1.2 — 2026-12-16
 
 ### Added
 
 - Added `setup.sh`, which installs the latest GitHub release to
-  `/usr/local/bin/tailscode` and launches interactive setup, with a
+  `/usr/local/bin/tailscode` and prints the command for interactive setup, with a
   `--from-source` development fallback.
 - Added tagged-release automation for Linux release binaries.
 - The installer now stops after installation and tells users to run
@@ -22,6 +22,11 @@
   server configuration.
 - Started and reported the Codex app-server automatically when a Codex turn is
   requested.
+- Removed the redundant global-install prompt from `tailscode setup`; the
+  installer owns binary installation.
+- Removed completed-turn loaders from the Web UI instead of leaving empty
+  status rows.
+- Added the Windows PowerShell installer and documented it in the README.
 
 - Added a browser profile card for the user's preferred name, detail level, and
   timezone. It persists locally in `USER.md` and is available from Memory.

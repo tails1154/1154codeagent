@@ -44,3 +44,4 @@ jobs:
             target/release/tailscode-linux-x86_64
             target/release/tailscode-windows-x86_64.exe
             setup.sh
+            install.ps1

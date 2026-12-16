@@ -2159,7 +2159,7 @@ const loaderStatus=status;status=function(text){if(/^(running|tool|approval)\b/.
 const ws=new WebSocket(`ws://${location.host}/ws${sessionId?'?session='+encodeURIComponent(sessionId):''}`);ws.onopen=()=>{sessionStorage.removeItem('tailscode-reconnect-attempts');$('connection').textContent='connected';ws.send('\0SETTINGS');if(configured&&!bootstrapStarted)ws.send('\0BOOTSTRAP')};ws.onclose=()=>{if(intentionalClose){$('connection').textContent='cancelled';busy=false;input.disabled=false;setTimeout(()=>location.reload(),300);return}let attempts=Number(sessionStorage.getItem('tailscode-reconnect-attempts')||0)+1;if(attempts<=5){sessionStorage.setItem('tailscode-reconnect-attempts',String(attempts));$('connection').textContent='reconnecting ('+attempts+'/5)';setTimeout(()=>location.reload(),Math.min(1000*attempts,5000))}else{$('connection').textContent='offline; reload to retry'}};
 stopTurn.onclick=()=>{intentionalClose=true;stopTurn.disabled=true;status('Cancelling…');if(ws.readyState===WebSocket.OPEN)ws.close(1000,'cancelled')};$('chatForm').addEventListener('submit',()=>{if(!intentionalClose)stopTurn.disabled=false});ws.addEventListener('message',event=>{if(event.data==='\0DONE'||event.data.startsWith('\0ERROR '))stopTurn.disabled=true});
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&busy&&!stopTurn.disabled){event.preventDefault();stopTurn.click()}});
-ws.onmessage=e=>{let x=e.data;if(x.startsWith('\0SETTINGS ')){try{let c=JSON.parse(x.slice(10));setAgentDisplay(c.display_name);bootstrapStarted=!!c.bootstrap_started;$('provider').value=c.model.provider;$('baseUrl').value=c.model.base_url;$('model').value=c.model.model;$('security').value=c.security;$('mcpServers').value=JSON.stringify(c.mcp_servers||[],null,2);renderMcp(c.mcp_servers||[]);configured=c.configured&&c.verified;if(!configured)show('settings')}catch(_){}return}if(x.startsWith('\0HISTORY ')){try{JSON.parse(x.slice(9)).forEach(m=>line(m.role==='user'?'you':'agent',m.content||''))}catch(_){}return}if(x.startsWith('\0STATUS ')){status(x.slice(8));return}if(x.startsWith('\0REASONING ')){if(!reasoning){reasoning=line('status','Reasoning: ')}reasoning.dataset.raw+=x.slice(11);reasoning.innerHTML=renderMarkdown(reasoning.dataset.raw);return}if(x==='\0DONE'){if(statusLine){statusLine.className='status';statusLine.textContent='';}fetch('/api/config').then(r=>r.json()).then(c=>setAgentDisplay(c.display_name)).catch(()=>{});current=null;reasoning=null;busy=false;input.disabled=false;loadSessions();return}if(x.startsWith('\0ERROR ')){status(x.slice(7));statusLine.className='status';current=null;reasoning=null;busy=false;input.disabled=false;return}if(!current)current=line('agent','');const wasBottom=atBottom();current.dataset.raw+=x;current.innerHTML=renderMarkdown(current.dataset.raw);follow(wasBottom)};
+ws.onmessage=e=>{let x=e.data;if(x.startsWith('\0SETTINGS ')){try{let c=JSON.parse(x.slice(10));setAgentDisplay(c.display_name);bootstrapStarted=!!c.bootstrap_started;$('provider').value=c.model.provider;$('baseUrl').value=c.model.base_url;$('model').value=c.model.model;$('security').value=c.security;$('mcpServers').value=JSON.stringify(c.mcp_servers||[],null,2);renderMcp(c.mcp_servers||[]);configured=c.configured&&c.verified;if(!configured)show('settings')}catch(_){}return}if(x.startsWith('\0HISTORY ')){try{JSON.parse(x.slice(9)).forEach(m=>line(m.role==='user'?'you':'agent',m.content||''))}catch(_){}return}if(x.startsWith('\0STATUS ')){status(x.slice(8));return}if(x.startsWith('\0REASONING ')){if(!reasoning){reasoning=line('status','Reasoning: ')}reasoning.dataset.raw+=x.slice(11);reasoning.innerHTML=renderMarkdown(reasoning.dataset.raw);return}if(x==='\0DONE'){if(statusLine){statusLine.remove();statusLine=null;}fetch('/api/config').then(r=>r.json()).then(c=>setAgentDisplay(c.display_name)).catch(()=>{});current=null;reasoning=null;busy=false;input.disabled=false;loadSessions();return}if(x.startsWith('\0ERROR ')){if(statusLine){statusLine.remove();statusLine=null;}status(x.slice(7));if(statusLine){statusLine.className='status';}current=null;reasoning=null;busy=false;input.disabled=false;return}if(!current)current=line('agent','');const wasBottom=atBottom();current.dataset.raw+=x;current.innerHTML=renderMarkdown(current.dataset.raw);follow(wasBottom)};
 $('chatForm').onsubmit=e=>{e.preventDefault();let x=input.value.trim();if(!x||ws.readyState!==1||busy)return;line('you',x);ws.send(x);input.value='';busy=true;input.disabled=true};
 let activeUpload=null;$('attach').onclick=()=>{if(activeUpload){activeUpload.abort();return}$('file').click()};$('file').onchange=()=>{let file=$('file').files[0];if(!file)return;let data=new FormData();data.append('file',file);let request=new XMLHttpRequest();activeUpload=request;$('attach').textContent='×';request.open('POST','/api/upload');const finish=()=>{activeUpload=null;$('attach').textContent='+'};request.upload.onprogress=event=>{if(event.lengthComputable)status('Uploading '+file.name+' ('+Math.round(event.loaded/event.total*100)+'%)...')};request.onload=()=>{finish();if(request.status<200||request.status>=300){status('Upload failed: '+request.responseText);return}try{let result=JSON.parse(request.responseText);status('Uploaded '+result.uploaded.join(', '))}catch(_){status('Upload failed: invalid server response')}};request.onerror=()=>{finish();status('Upload failed: network error')};request.onabort=()=>{finish();status('Upload cancelled')};status('Uploading '+file.name+'...');request.send(data)};
 function show(which){$('chatView').classList.toggle('active',which==='chat');$('memoryView').classList.toggle('active',which==='memory');$('processView').classList.toggle('active',which==='processes');$('skillsView').classList.toggle('active',which==='skills');$('pluginsView').classList.toggle('active',which==='plugins');$('filesView').classList.toggle('active',which==='files');$('capabilitiesView').classList.toggle('active',which==='capabilities');$('shellView').classList.toggle('active',which==='shell');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('memoryTab').classList.toggle('active',which==='memory');$('processTab').classList.toggle('active',which==='processes');$('skillsTab').classList.toggle('active',which==='skills');$('pluginsTab').classList.toggle('active',which==='plugins');$('filesTab').classList.toggle('active',which==='files');$('capabilitiesTab').classList.toggle('active',which==='capabilities');$('shellTab').classList.toggle('active',which==='shell');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?agentDisplay+' — Chat':which==='memory'?'Memory':which==='processes'?'Processes':which==='skills'?'Skills':which==='plugins'?'Plugins':which==='files'?'Files':which==='capabilities'?'Capabilities':which==='shell'?'Shell':'Settings';if(which==='chat')input.focus();if(which==='processes'){loadProcesses();if(!processTimer)processTimer=setInterval(loadProcesses,2000)}else if(processTimer){clearInterval(processTimer);processTimer=null}if(which==='skills')loadSkills();if(which==='plugins')loadPlugins();if(which==='files')loadFiles(filesPath);if(which==='capabilities')loadCapabilities()}
@@ -4539,18 +4539,12 @@ fn setup(args: SetupArgs) -> Result<()> {
     if interactive {
         let mut service_started = false;
         if prompt_yes_no(
-            "Install TailsCode globally to /usr/local/bin/tailscode?",
-            false,
+            "Install and start the TailsCode web service for this user?",
+            true,
         ) {
-            install_global_binary()?;
-            if prompt_yes_no(
-                "Install and start the TailsCode web service for this user?",
-                true,
-            ) {
-                install_user_service(&workspace)?;
-                service_started = true;
-                println!("TailsCode web service started at http://127.0.0.1:8787");
-            }
+            install_user_service(&workspace)?;
+            service_started = true;
+            println!("TailsCode web service started at http://127.0.0.1:8787");
         }
         if !service_started && prompt_yes_no("Start the local TailsCode web UI now?", true) {
             println!("Starting your agent web UI at http://127.0.0.1:8787 ...\n");
@@ -4563,30 +4557,6 @@ fn setup(args: SetupArgs) -> Result<()> {
             "Run `tailscode chat` to open the agent web UI, or `tailscode chat --tui` for terminal mode."
         );
     }
-    Ok(())
-}
-
-fn install_global_binary() -> Result<()> {
-    let executable = std::env::current_exe().context("locating the TailsCode executable")?;
-    let installer = if std::process::Command::new("sudo")
-        .arg("--version")
-        .output()
-        .is_ok()
-    {
-        "sudo"
-    } else {
-        "pkexec"
-    };
-    let status = std::process::Command::new(installer)
-        .args(["install", "-Dm755"])
-        .arg(&executable)
-        .arg("/usr/local/bin/tailscode")
-        .status()
-        .with_context(|| format!("starting {installer} for global installation"))?;
-    if !status.success() {
-        anyhow::bail!("global installation was declined or failed");
-    }
-    println!("Installed /usr/local/bin/tailscode");
     Ok(())
 }
 
@@ -4821,8 +4791,10 @@ fn install_user_service(workspace: &Path) -> Result<()> {
         .context("could not determine the user config directory")?
         .join("systemd/user");
     fs::create_dir_all(&service_dir)?;
+    let executable = std::env::current_exe().context("locating the TailsCode executable")?;
     let unit = format!(
-        "[Unit]\nDescription=TailsCode web UI\nAfter=network-online.target\n\n[Service]\nExecStart=/usr/local/bin/tailscode web --bind 127.0.0.1:8787\nWorkingDirectory={}\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n",
+        "[Unit]\nDescription=TailsCode web UI\nAfter=network-online.target\n\n[Service]\nExecStart={} web --bind 127.0.0.1:8787\nWorkingDirectory={}\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n",
+        executable.display(),
         workspace.display()
     );
     fs::write(service_dir.join("tailscode-web.service"), unit)?;
