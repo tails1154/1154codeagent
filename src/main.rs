@@ -335,6 +335,7 @@ fn web_router(config: Arc<RwLock<Config>>) -> Router {
         .route("/api/health", get(get_health))
         .route("/api/capabilities", get(get_capabilities))
         .route("/api/diagnostics", get(get_diagnostics))
+        .route("/api/service", axum::routing::post(control_service_api))
         .route("/api/memory/search", get(search_memory_api))
         .route("/api/memory", axum::routing::post(save_memory_api))
         .route(
@@ -548,7 +549,8 @@ async fn get_capabilities(
             "upload_cancel",
             "session_pinning", "session_import_export", "runtime_diagnostics",
             "context_compaction", "live_runtime_status", "diagnostics_copy",
-            "upload_drag_drop", "upload_clipboard_paste", "user_profile_ui"
+            "upload_drag_drop", "upload_clipboard_paste", "user_profile_ui",
+            "browser_service_controls"
         ]
     })))
 }
@@ -605,6 +607,47 @@ async fn get_diagnostics(
     })))
 }
 
+async fn control_service_api(
+    Json(request): Json<ServiceActionRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let args: Vec<&str> = match request.action.as_str() {
+        "start" => vec!["--user", "enable", "--now", "tailscode-web.service"],
+        "stop" => vec!["--user", "disable", "--now", "tailscode-web.service"],
+        "restart" => vec!["--user", "restart", "tailscode-web.service"],
+        _ => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "action must be start, stop, or restart".to_owned(),
+            ));
+        }
+    };
+    let unit = dirs::config_dir()
+        .map(|path| path.join("systemd/user/tailscode-web.service"))
+        .ok_or((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not determine user config directory".to_owned(),
+        ))?;
+    if !unit.is_file() {
+        return Err((
+            StatusCode::NOT_FOUND,
+            "TailsCode user service is not installed".to_owned(),
+        ));
+    }
+    let status = std::process::Command::new("systemctl")
+        .args(args)
+        .status()
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    if !status.success() {
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            "systemctl failed to control tailscode-web.service".to_owned(),
+        ));
+    }
+    Ok(Json(
+        json!({"action": request.action, "service": user_service_diagnostics()}),
+    ))
+}
+
 #[derive(Deserialize)]
 struct MemorySearchQuery {
     q: String,
@@ -629,6 +672,11 @@ struct UserProfileUpdate {
     preferred_name: String,
     detail_level: String,
     timezone: String,
+}
+
+#[derive(Deserialize)]
+struct ServiceActionRequest {
+    action: String,
 }
 
 #[derive(Deserialize)]
@@ -2116,6 +2164,7 @@ const skillLifecycleObserver=new MutationObserver(()=>{$('skillsList')?.querySel
 const pluginInitCard=document.createElement('div');pluginInitCard.className='card';pluginInitCard.innerHTML='<h2>Create starter plugin</h2><p class="hint">Generate a non-overwriting plugin bundle with a manifest and executable JSON-line example.</p><form id="pluginInitForm" class="composer"><input id="pluginInitName" placeholder="plugin-name" required><input id="pluginInitOutput" placeholder="parent directory (for example /tmp)" required><input id="pluginInitDescription" placeholder="Description"><button class="button">Create</button></form><p id="pluginInitStatus" class="saved"></p>';pluginsView.querySelector('.settings').append(pluginInitCard);$('pluginInitForm').onsubmit=e=>{e.preventDefault();let status=$('pluginInitStatus');status.textContent='Creating…';fetch('/api/plugins/init',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:$('pluginInitName').value.trim(),output:$('pluginInitOutput').value.trim(),description:$('pluginInitDescription').value.trim()})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{status.textContent='Created '+data.path}).catch(error=>status.textContent='Create failed: '+error.message)};
 const runtimeStatusCard=document.createElement('div');runtimeStatusCard.className='card';runtimeStatusCard.innerHTML='<h2>Live system status</h2><p class="hint">Read-only health for the active provider, local binary, service, and running processes.</p><pre id="runtimeStatusOutput" class="diagnostic-output">Loading status…</pre><div class="actions"><button id="runtimeStatusRefresh" class="button" type="button">Refresh</button><button id="runtimeStatusCopy" class="button" type="button">Copy JSON</button><span id="runtimeStatusSaved" class="saved"></span></div>';document.querySelector('#settingsView .settings').append(runtimeStatusCard);let runtimeStatusData=null;function loadRuntimeStatus(){let output=$('runtimeStatusOutput');output.textContent='Refreshing…';fetch('/api/diagnostics').then(r=>{if(!r.ok)throw Error('diagnostics failed');return r.json()}).then(data=>{runtimeStatusData=data;let service=data.service||{};output.textContent=['Provider: '+data.provider+' / '+data.model,'Provider available: '+(data.provider_available?'yes':'no'),'Service: '+(service.active?'active':service.installed?'installed but inactive':'not installed'),'Local binary: '+(data.local_binary?'present':'missing'),'Active processes: '+data.active_processes].join('\n')}).catch(error=>output.textContent='Status unavailable: '+error.message)}$('runtimeStatusRefresh').onclick=loadRuntimeStatus;$('runtimeStatusCopy').onclick=()=>{if(!runtimeStatusData)return;navigator.clipboard?.writeText(JSON.stringify(runtimeStatusData,null,2)).then(()=>{$('runtimeStatusSaved').textContent='Copied';setTimeout(()=>{$('runtimeStatusSaved').textContent=''},1500)}).catch(()=>{$('runtimeStatusSaved').textContent='Copy failed'})};loadRuntimeStatus();setInterval(loadRuntimeStatus,15000);
 const chatUploadZone=document.createElement('div');chatUploadZone.textContent='Drop files here or paste a file';chatUploadZone.style.cssText='display:none;border:1px dashed var(--accent);border-radius:8px;padding:8px;margin-bottom:10px;text-align:center;color:var(--muted);font-size:13px';$('chatView').insertBefore(chatUploadZone,log);function uploadFiles(files){let selected=Array.from(files||[]).filter(file=>file&&file.size>=0);if(!selected.length)return;if(activeUpload){activeUpload.abort();return}let data=new FormData();selected.forEach(file=>data.append('file',file));let request=new XMLHttpRequest();activeUpload=request;$('attach').textContent='×';request.open('POST','/api/upload');const finish=()=>{activeUpload=null;$('attach').textContent='+';$('file').value=''};request.upload.onprogress=event=>{if(event.lengthComputable)status('Uploading '+selected.length+' file'+(selected.length===1?'':'s')+' ('+Math.round(event.loaded/event.total*100)+'%)...')};request.onload=()=>{finish();if(request.status<200||request.status>=300){status('Upload failed: '+request.responseText);return}try{let result=JSON.parse(request.responseText);status('Uploaded '+result.uploaded.join(', '))}catch(_){status('Upload failed: invalid server response')}};request.onerror=()=>{finish();status('Upload failed: network error')};request.onabort=()=>{finish();status('Upload cancelled')};status('Uploading '+selected.map(file=>file.name).join(', ')+'...');request.send(data)}$('file').onchange=()=>uploadFiles($('file').files);$('attach').onclick=()=>{if(activeUpload){activeUpload.abort();return}$('file').click()};['dragenter','dragover'].forEach(type=>$('chatView').addEventListener(type,event=>{event.preventDefault();chatUploadZone.style.display='block';chatUploadZone.textContent='Release to upload files'}));['dragleave','drop'].forEach(type=>$('chatView').addEventListener(type,event=>{event.preventDefault();if(type==='drop')uploadFiles(event.dataTransfer.files);chatUploadZone.style.display='none';chatUploadZone.textContent='Drop files here or paste a file'}));document.addEventListener('paste',event=>{let files=event.clipboardData?.files;if(files?.length){event.preventDefault();uploadFiles(files)}});
+const serviceControls=document.createElement('div');serviceControls.className='actions';serviceControls.innerHTML='<button class="button" type="button" data-service-action="start">Start service</button><button class="button" type="button" data-service-action="restart">Restart service</button><button class="button" type="button" data-service-action="stop">Stop service</button><span id="serviceControlStatus" class="saved"></span>';runtimeStatusCard.append(serviceControls);serviceControls.querySelectorAll('[data-service-action]').forEach(button=>button.onclick=()=>{let action=button.dataset.serviceAction;let verb=action==='start'?'started':action==='stop'?'stopped':'restarted';button.disabled=true;$('serviceControlStatus').textContent=action[0].toUpperCase()+action.slice(1)+'ing…';fetch('/api/service',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>{$('serviceControlStatus').textContent='Service '+verb;loadRuntimeStatus()}).catch(error=>$('serviceControlStatus').textContent='Service '+action+' failed: '+error.message).finally(()=>button.disabled=false)});
 </script>"##;
 
 fn request_model_stream<F>(

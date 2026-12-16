@@ -122,6 +122,8 @@ files into the conversation or pasting files from the clipboard. Press Enter
 for a new line and Ctrl/Cmd+Enter to send; the `?` button shows shortcuts.
 The Memory view also includes a profile card for the user's preferred name,
 detail level, and timezone, persisted locally in `USER.md`.
+The Settings runtime card can also start, restart, or stop the installed user
+service without leaving the browser.
 
 The browser UI saves chats under `~/.tailscode/sessions`, can stop an active
 stream, and checkpoints interrupted
