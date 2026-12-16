@@ -44,6 +44,8 @@
   installed, active, and enabled state, including in `--json` output.
 - Added `tailscode service status --json` for script-friendly service checks,
   including when the unit is not installed.
+- Added a live Settings system-status card with refresh and copy-to-JSON,
+  backed by diagnostics fields for service, binary, provider, and processes.
 - `tailscode update --local` now restarts the installed user web service after
   a successful binary update.
 - Local binary updates now stage and atomically swap the executable, avoiding a

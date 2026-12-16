@@ -158,6 +158,8 @@ File saves use revision checks and reject stale edits instead of silently
 overwriting newer changes.
 The Capabilities view shows the live provider, registered tools, MCP tools, and
 feature flags rather than assuming integrations are available.
+Settings also includes a live system-status card with provider availability,
+service state, local-binary state, process count, refresh, and copy-to-JSON.
 The Shell view runs user-entered commands through the configured TailsCode
 policy and workspace-CWD rules, with output labeled as untrusted. It keeps a
 bounded local history of the last 50 commands for datalist suggestions and
