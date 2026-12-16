@@ -1743,6 +1743,31 @@ async fn handle_web_socket(mut socket: WebSocket, config: Arc<RwLock<Config>>, s
     }
     while let Some(Ok(Message::Text(message))) = socket.recv().await {
         let user_message = message.to_string();
+        if user_message == "\0SETTINGS" {
+            let Some(settings) = cloned_config(&config) else {
+                let _ = socket
+                    .send(Message::Text("\0ERROR config lock poisoned".into()))
+                    .await;
+                continue;
+            };
+            let mut value = match serde_json::to_value(settings.clone()) {
+                Ok(value) => value,
+                Err(error) => {
+                    let _ = socket
+                        .send(Message::Text(format!("\0ERROR {error}").into()))
+                        .await;
+                    continue;
+                }
+            };
+            value["display_name"] = serde_json::Value::String(workspace_agent_name(
+                &settings.workspace,
+                &settings.agent_name,
+            ));
+            let _ = socket
+                .send(Message::Text(format!("\0SETTINGS {}", value).into()))
+                .await;
+            continue;
+        }
         let Some(current_config) = cloned_config(&config) else {
             let _ = socket
                 .send(Message::Text("\0ERROR config lock poisoned".into()))
@@ -2131,10 +2156,10 @@ function atBottom(){return log.scrollHeight-log.scrollTop-log.clientHeight<80}fu
 function line(kind,text){const wasBottom=atBottom();const e=document.createElement('div');e.className='msg '+kind;const who=document.createElement('div');who.className='who';who.textContent=kind==='you'?'You':agentDisplay;e.append(who);const body=document.createElement('div');body.dataset.raw=text;body.innerHTML=renderMarkdown(text);e.append(body);log.append(e);follow(wasBottom);return body}
 function status(text){const wasBottom=atBottom();if(!statusLine){statusLine=document.createElement('div');log.append(statusLine)}statusLine.className='status active';statusLine.textContent=text;follow(wasBottom)}
 const loaderStatus=status;status=function(text){if(/^(running|tool|approval)\b/.test(text)){const wasBottom=atBottom();const event=document.createElement('div');event.className='status tool-event';event.textContent=text;log.append(event);statusLine=null;follow(wasBottom);return}loaderStatus(text)};
-const ws=new WebSocket(`ws://${location.host}/ws${sessionId?'?session='+encodeURIComponent(sessionId):''}`);ws.onopen=()=>{sessionStorage.removeItem('tailscode-reconnect-attempts');$('connection').textContent='connected';if(configured&&!bootstrapStarted)ws.send('\0BOOTSTRAP')};ws.onclose=()=>{if(intentionalClose){$('connection').textContent='cancelled';busy=false;input.disabled=false;setTimeout(()=>location.reload(),300);return}let attempts=Number(sessionStorage.getItem('tailscode-reconnect-attempts')||0)+1;if(attempts<=5){sessionStorage.setItem('tailscode-reconnect-attempts',String(attempts));$('connection').textContent='reconnecting ('+attempts+'/5)';setTimeout(()=>location.reload(),Math.min(1000*attempts,5000))}else{$('connection').textContent='offline; reload to retry'}};
+const ws=new WebSocket(`ws://${location.host}/ws${sessionId?'?session='+encodeURIComponent(sessionId):''}`);ws.onopen=()=>{sessionStorage.removeItem('tailscode-reconnect-attempts');$('connection').textContent='connected';ws.send('\0SETTINGS');if(configured&&!bootstrapStarted)ws.send('\0BOOTSTRAP')};ws.onclose=()=>{if(intentionalClose){$('connection').textContent='cancelled';busy=false;input.disabled=false;setTimeout(()=>location.reload(),300);return}let attempts=Number(sessionStorage.getItem('tailscode-reconnect-attempts')||0)+1;if(attempts<=5){sessionStorage.setItem('tailscode-reconnect-attempts',String(attempts));$('connection').textContent='reconnecting ('+attempts+'/5)';setTimeout(()=>location.reload(),Math.min(1000*attempts,5000))}else{$('connection').textContent='offline; reload to retry'}};
 stopTurn.onclick=()=>{intentionalClose=true;stopTurn.disabled=true;status('Cancelling…');if(ws.readyState===WebSocket.OPEN)ws.close(1000,'cancelled')};$('chatForm').addEventListener('submit',()=>{if(!intentionalClose)stopTurn.disabled=false});ws.addEventListener('message',event=>{if(event.data==='\0DONE'||event.data.startsWith('\0ERROR '))stopTurn.disabled=true});
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&busy&&!stopTurn.disabled){event.preventDefault();stopTurn.click()}});
-ws.onmessage=e=>{let x=e.data;if(x.startsWith('\0HISTORY ')){try{JSON.parse(x.slice(9)).forEach(m=>line(m.role==='user'?'you':'agent',m.content||''))}catch(_){}return}if(x.startsWith('\0STATUS ')){status(x.slice(8));return}if(x.startsWith('\0REASONING ')){if(!reasoning){reasoning=line('status','Reasoning: ')}reasoning.dataset.raw+=x.slice(11);reasoning.innerHTML=renderMarkdown(reasoning.dataset.raw);return}if(x==='\0DONE'){if(statusLine){statusLine.className='status';statusLine.textContent='';}fetch('/api/config').then(r=>r.json()).then(c=>setAgentDisplay(c.display_name)).catch(()=>{});current=null;reasoning=null;busy=false;input.disabled=false;loadSessions();return}if(x.startsWith('\0ERROR ')){status(x.slice(7));statusLine.className='status';current=null;reasoning=null;busy=false;input.disabled=false;return}if(!current)current=line('agent','');const wasBottom=atBottom();current.dataset.raw+=x;current.innerHTML=renderMarkdown(current.dataset.raw);follow(wasBottom)};
+ws.onmessage=e=>{let x=e.data;if(x.startsWith('\0SETTINGS ')){try{let c=JSON.parse(x.slice(10));setAgentDisplay(c.display_name);bootstrapStarted=!!c.bootstrap_started;$('provider').value=c.model.provider;$('baseUrl').value=c.model.base_url;$('model').value=c.model.model;$('security').value=c.security;$('mcpServers').value=JSON.stringify(c.mcp_servers||[],null,2);renderMcp(c.mcp_servers||[]);configured=c.configured&&c.verified;if(!configured)show('settings')}catch(_){}return}if(x.startsWith('\0HISTORY ')){try{JSON.parse(x.slice(9)).forEach(m=>line(m.role==='user'?'you':'agent',m.content||''))}catch(_){}return}if(x.startsWith('\0STATUS ')){status(x.slice(8));return}if(x.startsWith('\0REASONING ')){if(!reasoning){reasoning=line('status','Reasoning: ')}reasoning.dataset.raw+=x.slice(11);reasoning.innerHTML=renderMarkdown(reasoning.dataset.raw);return}if(x==='\0DONE'){if(statusLine){statusLine.className='status';statusLine.textContent='';}fetch('/api/config').then(r=>r.json()).then(c=>setAgentDisplay(c.display_name)).catch(()=>{});current=null;reasoning=null;busy=false;input.disabled=false;loadSessions();return}if(x.startsWith('\0ERROR ')){status(x.slice(7));statusLine.className='status';current=null;reasoning=null;busy=false;input.disabled=false;return}if(!current)current=line('agent','');const wasBottom=atBottom();current.dataset.raw+=x;current.innerHTML=renderMarkdown(current.dataset.raw);follow(wasBottom)};
 $('chatForm').onsubmit=e=>{e.preventDefault();let x=input.value.trim();if(!x||ws.readyState!==1||busy)return;line('you',x);ws.send(x);input.value='';busy=true;input.disabled=true};
 let activeUpload=null;$('attach').onclick=()=>{if(activeUpload){activeUpload.abort();return}$('file').click()};$('file').onchange=()=>{let file=$('file').files[0];if(!file)return;let data=new FormData();data.append('file',file);let request=new XMLHttpRequest();activeUpload=request;$('attach').textContent='×';request.open('POST','/api/upload');const finish=()=>{activeUpload=null;$('attach').textContent='+'};request.upload.onprogress=event=>{if(event.lengthComputable)status('Uploading '+file.name+' ('+Math.round(event.loaded/event.total*100)+'%)...')};request.onload=()=>{finish();if(request.status<200||request.status>=300){status('Upload failed: '+request.responseText);return}try{let result=JSON.parse(request.responseText);status('Uploaded '+result.uploaded.join(', '))}catch(_){status('Upload failed: invalid server response')}};request.onerror=()=>{finish();status('Upload failed: network error')};request.onabort=()=>{finish();status('Upload cancelled')};status('Uploading '+file.name+'...');request.send(data)};
 function show(which){$('chatView').classList.toggle('active',which==='chat');$('memoryView').classList.toggle('active',which==='memory');$('processView').classList.toggle('active',which==='processes');$('skillsView').classList.toggle('active',which==='skills');$('pluginsView').classList.toggle('active',which==='plugins');$('filesView').classList.toggle('active',which==='files');$('capabilitiesView').classList.toggle('active',which==='capabilities');$('shellView').classList.toggle('active',which==='shell');$('settingsView').classList.toggle('active',which==='settings');$('chatTab').classList.toggle('active',which==='chat');$('memoryTab').classList.toggle('active',which==='memory');$('processTab').classList.toggle('active',which==='processes');$('skillsTab').classList.toggle('active',which==='skills');$('pluginsTab').classList.toggle('active',which==='plugins');$('filesTab').classList.toggle('active',which==='files');$('capabilitiesTab').classList.toggle('active',which==='capabilities');$('shellTab').classList.toggle('active',which==='shell');$('settingsTab').classList.toggle('active',which==='settings');$('title').textContent=which==='chat'?agentDisplay+' — Chat':which==='memory'?'Memory':which==='processes'?'Processes':which==='skills'?'Skills':which==='plugins'?'Plugins':which==='files'?'Files':which==='capabilities'?'Capabilities':which==='shell'?'Shell':'Settings';if(which==='chat')input.focus();if(which==='processes'){loadProcesses();if(!processTimer)processTimer=setInterval(loadProcesses,2000)}else if(processTimer){clearInterval(processTimer);processTimer=null}if(which==='skills')loadSkills();if(which==='plugins')loadPlugins();if(which==='files')loadFiles(filesPath);if(which==='capabilities')loadCapabilities()}
@@ -2431,6 +2456,7 @@ where
     S: FnMut(&str) -> Result<()>,
 {
     use std::io::BufReader;
+    on_status("\0STATUS starting Codex app-server")?;
     let mut child = std::process::Command::new("codex")
         .args([
             "-c",
@@ -2492,6 +2518,7 @@ where
         .stdout
         .take()
         .context("opening Codex app-server stdout")?;
+    on_status("\0STATUS Codex app-server connected")?;
     let mut reader = BufReader::new(stdout);
     let send = |writer: &mut std::process::ChildStdin, value: serde_json::Value| -> Result<()> {
         writeln!(writer, "{}", serde_json::to_string(&value)?)?;

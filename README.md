@@ -45,6 +45,8 @@ The terminal UI remains available with `tailscode chat --tui`.
 
 The Codex bridge exposes TailsCode's workspace, shell, persistent-process,
 memory, web, and configured MCP tools through the `tailscode` namespace.
+  TailsCode starts the Codex app-server automatically for each Codex turn; no
+  separate manual server process is required.
 
 ## Built-in tools
 

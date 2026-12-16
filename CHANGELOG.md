@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0 — 2026-12-16
+## 1.1.1 — 2026-12-16
 
 ### Added
 
@@ -18,6 +18,10 @@
   matching platform binary when available.
 - Simplified the Web UI sidebar by removing export/import controls from the
   chat area.
+- Streamed the current settings over the WebSocket so connected UIs reflect the
+  server configuration.
+- Started and reported the Codex app-server automatically when a Codex turn is
+  requested.
 
 - Added a browser profile card for the user's preferred name, detail level, and
   timezone. It persists locally in `USER.md` and is available from Memory.
