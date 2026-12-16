@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 — 2026-12-16
 
 ### Added
 
@@ -10,6 +10,14 @@
 - Added tagged-release automation for Linux release binaries.
 - The installer now stops after installation and tells users to run
   `tailscode setup` explicitly.
+- Windows setup service installation now creates and starts a per-user Task
+  Scheduler task at logon.
+- Added a preinstalled, non-overwriting `plugin-authoring` Skill to new
+  workspaces so agents can design, test, and review TailsCode plugins.
+- Added `tailscode update`, which checks GitHub releases and installs a newer
+  matching platform binary when available.
+- Simplified the Web UI sidebar by removing export/import controls from the
+  chat area.
 
 - Added a browser profile card for the user's preferred name, detail level, and
   timezone. It persists locally in `USER.md` and is available from Memory.

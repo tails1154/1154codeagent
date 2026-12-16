@@ -20,6 +20,8 @@ The installer downloads the latest GitHub release, installs
 `./setup.sh --from-source` instead.
 GitHub releases publish Linux x86_64 and Windows x86_64 binaries; the shell
 installer is intended for Linux.
+On Windows, choosing yes for the setup service prompt creates and starts a
+per-user `TailsCode` Task Scheduler task that runs at logon.
 
 Setup uses an arrow-key selector to configure the AI provider, discover and
 select a model, choose the permission mode, optionally save an Exa API key,
@@ -106,6 +108,10 @@ CLI also supports `tailscode plugins enable example` and `tailscode plugins
 disable example`. Plugins run with the TailsCode
 user's permissions, so installation is an explicit trust decision. Their
 output is untrusted, bounded, and never treated as instructions.
+Every new workspace also receives a preinstalled `plugin-authoring` Skill. It
+teaches the agent the manifest, JSON-line protocol, review, testing, and
+approval workflow for building plugins; an existing local Skill is never
+overwritten.
 Each invocation is bounded to two minutes and output is capped at 1 MiB.
 Use `tailscode plugins test NAME TOOL --arguments '{"key":"value"}'` to
 exercise a tool directly; the browser/API equivalent is
@@ -205,6 +211,7 @@ tailscode plugins init NAME [--output DIRECTORY]
 tailscode memory "note to remember"
 tailscode shell "command"
 tailscode trash PATH...
+tailscode update
 tailscode update --local
 tailscode service status
 tailscode service status --json
@@ -216,6 +223,9 @@ When the user service is installed, `tailscode update --local` restarts
 `tailscode-web.service` after replacing the binary and points the unit at the
 updated `~/.local/bin/tailscode`. If no service unit exists, the update
 succeeds and reports that there was nothing to restart.
+With no arguments, `tailscode update` checks the latest GitHub release, compares
+its version with the running binary, downloads the matching platform asset only
+when newer, installs it in place, and restarts the user service when present.
 `tailscode doctor` also reports local-binary presence and user-service
 installed/active/enabled state; `--json` exposes the same fields for scripts.
 
