@@ -389,6 +389,10 @@ fn web_router(config: Arc<RwLock<Config>>) -> Router {
         .route("/api/plugins", get(list_plugins_api))
         .route("/api/channels", get(list_channels_api))
         .route(
+            "/api/channels/discord",
+            get(get_discord_config_api).post(save_discord_config_api),
+        )
+        .route(
             "/api/channels/message",
             axum::routing::post(receive_channel_message_api),
         )
@@ -1014,6 +1018,31 @@ async fn list_channels_api() -> Result<Json<Vec<serde_json::Value>>, (StatusCode
             })
             .collect(),
     ))
+}
+
+async fn get_discord_config_api() -> Result<Json<DiscordConfigResponse>, (StatusCode, String)> {
+    discord_config_response()
+        .map(Json)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
+}
+
+async fn save_discord_config_api(
+    Json(request): Json<DiscordConfigRequest>,
+) -> Result<Json<DiscordConfigResponse>, (StatusCode, String)> {
+    if request.application_id.chars().count() > 200
+        || request.server_id.chars().count() > 200
+        || request.allowed_channel_ids.len() > 100
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Discord configuration is too large".to_owned(),
+        ));
+    }
+    save_discord_config(request)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    discord_config_response()
+        .map(Json)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
 }
 
 async fn get_store_api() -> Result<Json<store::Catalog>, (StatusCode, String)> {
@@ -2270,7 +2299,7 @@ const WEB_UI: &str = r##"<!doctype html>
 nav button{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--muted);padding:12px 10px;border-radius:8px;cursor:pointer;font:inherit}nav button.active,nav button:hover{background:var(--panel2);color:var(--text)}.sidefoot{position:absolute;bottom:18px;color:var(--muted);font-size:12px;padding:10px}
 .main{min-width:0;display:flex;flex-direction:column}.top{height:72px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 30px}.top h1{font-size:18px;margin:0}.pill{color:var(--muted);font-size:12px}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#6ee7b7;margin-right:6px}
 .view{display:none;max-width:1000px;width:100%;margin:0 auto;padding:28px 30px;flex:1;min-height:0}.view.active{display:flex;flex-direction:column}.chatlog{overflow:auto;flex:1;padding:4px 0 24px}.msg{max-width:850px;margin:0 0 20px;white-space:pre-wrap;line-height:1.55}.msg .who{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:5px}.msg.agent{color:var(--text)}.msg.agent .who{color:var(--accent)}.msg.you .who{color:var(--yellow)}.status{color:var(--muted);font-size:13px;font-style:italic;margin:4px 0 15px}.status.active:before{content:'⠋';display:inline-block;margin-right:8px;color:var(--accent);animation:spin .8s steps(8) infinite}@keyframes spin{0%{content:'⠋'}12%{content:'⠙'}25%{content:'⠹'}37%{content:'⠸'}50%{content:'⠼'}62%{content:'⠴'}75%{content:'⠦'}87%{content:'⠧'}100%{content:'⠋'}}.composer{display:flex;gap:10px;background:var(--panel);border:1px solid var(--line);padding:10px;border-radius:12px}.composer input{flex:1;background:transparent;border:0;outline:0;color:var(--text);font:inherit;padding:8px}.button{border:1px solid #3b82a9;background:#164665;color:#e9f8ff;border-radius:8px;padding:8px 15px;cursor:pointer;font:inherit}.button:hover{background:#1c5b7e}
-.settings{display:grid;gap:16px;max-width:680px}.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px}.card h2{margin:0 0 5px;font-size:17px}.hint{color:var(--muted);font-size:13px;margin:0 0 18px}.field{display:grid;gap:6px;margin:14px 0}.field label{color:var(--muted);font-size:13px}.field input,.field select,.field textarea{width:100%;background:#0c1426;border:1px solid var(--line);border-radius:7px;color:var(--text);padding:10px;font:inherit}.field textarea{min-height:130px;font-family:ui-monospace,monospace;font-size:12px}.actions{display:flex;gap:10px;align-items:center}.saved{color:#6ee7b7;font-size:13px}.sessionList{margin-top:18px;display:grid;gap:5px}.sessionList button{background:transparent;border:0;color:var(--muted);text-align:left;padding:7px 10px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}.sessionList button:hover{background:var(--panel2);color:var(--text)}
+.settings{display:grid;gap:16px;max-width:680px}.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px}.card h2{margin:0 0 5px;font-size:17px}.hint{color:var(--muted);font-size:13px;margin:0 0 18px}.field{display:grid;gap:6px;margin:14px 0}.field label{color:var(--muted);font-size:13px}.field input,.field select,.field textarea{width:100%;background:#0c1426;border:1px solid var(--line);border-radius:7px;color:var(--text);padding:10px;font:inherit}.field textarea{min-height:130px;font-family:ui-monospace,monospace;font-size:12px}.actions{display:flex;gap:10px;align-items:center}.saved{color:#6ee7b7;font-size:13px}.sessionList{margin-top:18px;display:grid;gap:5px;min-width:0;max-width:100%}.sessionList>div{min-width:0;max-width:100%}.sessionList>div>button:first-child{min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sessionList>div>.button{flex:0 0 auto}.sessionList button{background:transparent;border:0;color:var(--muted);text-align:left;padding:7px 10px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}.sessionList button:hover{background:var(--panel2);color:var(--text)}
 @media(max-width:700px){.shell{grid-template-columns:1fr}.side{height:auto;border-right:0;border-bottom:1px solid var(--line);padding:12px;display:flex;align-items:center;gap:10px}.brand{padding:0 8px}.sidefoot{display:none}nav{display:flex;flex:1}nav button{width:auto}.top{padding:0 18px}.view{padding:20px 16px}}
 .msg pre{background:#0a0f1d;border:1px solid var(--line);padding:12px;overflow:auto;border-radius:6px}.msg code{background:#0a0f1d;padding:2px 4px;border-radius:4px}.msg a{color:var(--accent)}
 </style>
@@ -2353,6 +2382,8 @@ const discardDraft=document.createElement('button');discardDraft.className='butt
 const reconnectButton=document.createElement('button');reconnectButton.className='button';reconnectButton.type='button';reconnectButton.textContent='Reconnect';reconnectButton.hidden=true;reconnectButton.onclick=()=>{reconnectButton.disabled=true;reconnectButton.textContent='Reloading…';location.reload()};$('connection').parentElement.append(reconnectButton);ws.addEventListener('open',()=>{reconnectButton.hidden=true;reconnectButton.disabled=false;reconnectButton.textContent='Reconnect'});ws.addEventListener('close',()=>{if(!intentionalClose){reconnectButton.hidden=false;reconnectButton.disabled=false}});
 const messageCopyObserver=new MutationObserver(records=>{records.flatMap(record=>[...record.addedNodes]).filter(node=>node.nodeType===1).forEach(message=>{if(!message.classList.contains('msg')||message.classList.contains('status')||message.querySelector('.msg-copy'))return;const raw=message.querySelector('[data-raw]');if(!raw)return;const copy=document.createElement('button');copy.className='button msg-copy';copy.type='button';copy.style.cssText='margin-top:6px;font-size:12px;padding:4px 9px';copy.textContent='Copy';copy.title='Copy this message';copy.onclick=()=>{let task=navigator.clipboard?.writeText(raw.dataset.raw||raw.textContent||'');if(!task){copy.textContent='Copy unavailable';return}task.then(()=>{copy.textContent='Copied';setTimeout(()=>copy.textContent='Copy',1200)}).catch(()=>copy.textContent='Copy failed')};message.append(copy)})});messageCopyObserver.observe(log,{childList:true});
 const settingsBackup=document.createElement('div');settingsBackup.className='card';settingsBackup.innerHTML='<h2>Settings backup</h2><p class="hint">Export provider, model, security, and MCP settings for safekeeping. Local paths, verification state, and secrets are not included.</p><div class="actions"><button id="exportSettings" class="button" type="button">Export settings</button><button id="importSettings" class="button" type="button">Import settings</button><input id="settingsFile" type="file" accept="application/json,.json" hidden><span id="settingsBackupStatus" class="saved"></span></div>';document.querySelector('#settingsView .settings').append(settingsBackup);$('exportSettings').onclick=()=>{fetch('/api/config').then(r=>r.json()).then(config=>{let backup={format:'tailscode-settings',version:1,provider:config.model.provider,base_url:config.model.base_url,model:config.model.model,security:config.security,mcp_servers:config.mcp_servers||[]};let link=document.createElement('a');link.href=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:'application/json'}));link.download='tailscode-settings.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);$('settingsBackupStatus').textContent='Exported'}).catch(error=>$('settingsBackupStatus').textContent='Export failed: '+error.message)};$('importSettings').onclick=()=>$('settingsFile').click();$('settingsFile').onchange=()=>{let file=$('settingsFile').files[0];if(!file)return;$('settingsBackupStatus').textContent='Reading…';file.text().then(text=>{let backup=JSON.parse(text);if(backup.format!=='tailscode-settings'||backup.version!==1)throw Error('Not a TailsCode settings backup');if(!['llama-server','codex-app-server'].includes(backup.provider))throw Error('Unsupported provider');if(!Array.isArray(backup.mcp_servers||[]))throw Error('MCP servers must be an array');return fetch('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({provider:backup.provider,base_url:backup.base_url,model:backup.model,security:backup.security,mcp_servers:backup.mcp_servers})})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(config=>{$('provider').value=config.model.provider;$('baseUrl').value=config.model.base_url;$('model').value=config.model.model;$('security').value=config.security;$('mcpServers').value=JSON.stringify(config.mcp_servers||[]);renderMcp(config.mcp_servers||[]);configured=false;$('settingsBackupStatus').textContent='Imported. Test connection next.'}).catch(error=>$('settingsBackupStatus').textContent='Import failed: '+error.message).finally(()=>$('settingsFile').value='')};
+const discordConfigCard=document.createElement('div');discordConfigCard.className='card';discordConfigCard.innerHTML='<h2>Discord configuration</h2><p class="hint">The bot token is stored in ~/.tailscode/secrets.toml and is never returned to the browser. Application, server, and allowed channel IDs are stored there too.</p><div class="field"><label>Bot token <input id="discordToken" type="password" autocomplete="off" placeholder="Paste a new token; leave blank to keep the saved token"></label></div><div class="field"><label>Application ID <input id="discordApplicationId" placeholder="Discord application/client ID"></label></div><div class="field"><label>Server ID <input id="discordServerId" placeholder="Discord server/guild ID"></label></div><div class="field"><label>Allowed channel IDs <input id="discordAllowedChannels" placeholder="123..., 456..."></label></div><div class="actions"><button id="saveDiscord" class="button" type="button">Save Discord settings</button><span id="discordSaved" class="saved"></span></div>';channelsView.querySelector('.settings').append(discordConfigCard);function loadDiscordConfig(){fetch('/api/channels/discord').then(r=>r.json()).then(c=>{$('discordApplicationId').value=c.application_id||'';$('discordServerId').value=c.server_id||'';$('discordAllowedChannels').value=(c.allowed_channel_ids||[]).join(', ');$('discordToken').placeholder=c.bot_token_configured?'Saved token (leave blank to keep it)':'Paste bot token'}).catch(error=>$('discordSaved').textContent='Could not load Discord settings: '+error.message)}$('saveDiscord').onclick=()=>{let button=$('saveDiscord');button.disabled=true;$('discordSaved').textContent='Saving…';fetch('/api/channels/discord',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({bot_token:$('discordToken').value||null,application_id:$('discordApplicationId').value.trim(),server_id:$('discordServerId').value.trim(),allowed_channel_ids:$('discordAllowedChannels').value.split(',').map(x=>x.trim()).filter(Boolean)})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(c=>{$('discordToken').value='';$('discordToken').placeholder=c.bot_token_configured?'Saved token (leave blank to keep it)':'Paste bot token';$('discordSaved').textContent='Saved securely'}).catch(error=>$('discordSaved').textContent='Save failed: '+error.message).finally(()=>button.disabled=false)};loadDiscordConfig();
+addMcp.onclick=()=>renderMcp([...collectMcp(),{name:'',transport:'streamable-http',url:'',command:'',args:[],enabled:true}]);
 </script>"##;
 
 fn request_model_stream<F>(
@@ -3687,9 +3718,36 @@ fn context_dev_scrape(args: &serde_json::Value) -> Result<String> {
     )
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Secrets {
+    #[serde(default)]
     exa_api_key: Option<String>,
+    #[serde(default)]
+    discord: Option<DiscordSecrets>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct DiscordSecrets {
+    bot_token: Option<String>,
+    application_id: Option<String>,
+    server_id: Option<String>,
+    allowed_channel_ids: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct DiscordConfigResponse {
+    bot_token_configured: bool,
+    application_id: String,
+    server_id: String,
+    allowed_channel_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct DiscordConfigRequest {
+    bot_token: Option<String>,
+    application_id: String,
+    server_id: String,
+    allowed_channel_ids: Vec<String>,
 }
 
 fn load_exa_key() -> Result<Option<String>> {
@@ -3705,12 +3763,54 @@ fn save_exa_key(key: &str) -> Result<()> {
     let state = state_dir()?;
     fs::create_dir_all(&state)?;
     let path = state.join("secrets.toml");
-    fs::write(
-        &path,
-        toml::to_string(&Secrets {
-            exa_api_key: Some(key.to_owned()),
-        })?,
-    )?;
+    let mut secrets = load_secrets()?.unwrap_or_default();
+    secrets.exa_api_key = Some(key.to_owned());
+    fs::write(&path, toml::to_string(&secrets)?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+fn load_secrets() -> Result<Option<Secrets>> {
+    let path = state_dir()?.join("secrets.toml");
+    if !path.exists() {
+        return Ok(None);
+    }
+    Ok(Some(toml::from_str(&fs::read_to_string(path)?)?))
+}
+
+fn discord_config_response() -> Result<DiscordConfigResponse> {
+    let discord = load_secrets()?
+        .and_then(|secrets| secrets.discord)
+        .unwrap_or_default();
+    Ok(DiscordConfigResponse {
+        bot_token_configured: discord
+            .bot_token
+            .as_deref()
+            .is_some_and(|value| !value.is_empty()),
+        application_id: discord.application_id.unwrap_or_default(),
+        server_id: discord.server_id.unwrap_or_default(),
+        allowed_channel_ids: discord.allowed_channel_ids,
+    })
+}
+
+fn save_discord_config(request: DiscordConfigRequest) -> Result<()> {
+    let state = state_dir()?;
+    fs::create_dir_all(&state)?;
+    let path = state.join("secrets.toml");
+    let mut secrets = load_secrets()?.unwrap_or_default();
+    let mut discord = secrets.discord.unwrap_or_default();
+    if let Some(token) = request.bot_token.filter(|value| !value.trim().is_empty()) {
+        discord.bot_token = Some(token);
+    }
+    discord.application_id = Some(request.application_id);
+    discord.server_id = Some(request.server_id);
+    discord.allowed_channel_ids = request.allowed_channel_ids;
+    secrets.discord = Some(discord);
+    fs::write(&path, toml::to_string(&secrets)?)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -5404,8 +5504,30 @@ fn channels_command(command: ChannelsCommand) -> Result<()> {
             }
         }
         ChannelsCommand::Run { plugin, channel } => {
+            let mut environment = Vec::new();
+            if channel == "discord" {
+                let discord = load_secrets()?
+                    .and_then(|secrets| secrets.discord)
+                    .unwrap_or_default();
+                let token = discord.bot_token.context(
+                    "Discord bot token is not configured; use the Web UI Channels settings",
+                )?;
+                environment.push(("TAILSCODE_DISCORD_TOKEN", token));
+                environment.push((
+                    "TAILSCODE_DISCORD_APPLICATION_ID",
+                    discord.application_id.unwrap_or_default(),
+                ));
+                environment.push((
+                    "TAILSCODE_DISCORD_SERVER_ID",
+                    discord.server_id.unwrap_or_default(),
+                ));
+                environment.push((
+                    "TAILSCODE_DISCORD_ALLOWED_CHANNEL_IDS",
+                    discord.allowed_channel_ids.join(","),
+                ));
+            }
             println!("Starting channel {plugin}/{channel}; Ctrl-C stops it.");
-            plugin::run_channel(&state, &plugin, &channel)?;
+            plugin::run_channel(&state, &plugin, &channel, &environment)?;
         }
     }
     Ok(())

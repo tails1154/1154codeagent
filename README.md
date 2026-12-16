@@ -161,6 +161,11 @@ The adapter responds when the bot is mentioned. It sends message content to
 the local `/api/channels/message` bridge, and channel content is treated as
 untrusted input.
 
+The Channels view configures Discord's bot token, application ID, server ID,
+and allowed channel IDs. The token is stored locally in
+`~/.tailscode/secrets.toml` with restricted permissions and is never returned
+to the browser.
+
 ## Workspace and memory
 
 Runtime state is stored in `~/.tailscode`. A workspace contains identity and

@@ -1,8 +1,15 @@
 # Changelog
 
-## 1.2.1 — 2026-12-16
+## 1.2.2 — 2026-12-16
 
 ### Added
+
+- Added Web UI Discord channel configuration for bot token, application ID,
+  server ID, and allowed channel IDs, with token redaction and local secret
+  storage.
+- New MCP entries default to Streamable HTTP URL configuration while retaining
+  local stdio support.
+- Fixed long chat titles overflowing the sidebar.
 
 - Added Python-based plugin scaffolds with declared channel adapters.
 - Added Channels and TailsCode Store views to the Web UI, plus `tailscode

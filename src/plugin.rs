@@ -286,7 +286,12 @@ pub fn channels(state: &Path) -> Vec<(Installed, Channel)> {
         .collect()
 }
 
-pub fn run_channel(state: &Path, plugin_name: &str, channel_name: &str) -> Result<()> {
+pub fn run_channel(
+    state: &Path,
+    plugin_name: &str,
+    channel_name: &str,
+    environment: &[(&str, String)],
+) -> Result<()> {
     let installed = load_all(state)?
         .into_iter()
         .find(|plugin| plugin.manifest.enabled && plugin.manifest.name == plugin_name)
@@ -316,15 +321,17 @@ pub fn run_channel(state: &Path, plugin_name: &str, channel_name: &str) -> Resul
             process
         }
     };
-    let status = process
+    let process = process
         .env("TAILSCODE_CHANNEL", channel_name)
         .env(
             "TAILSCODE_URL",
             "http://127.0.0.1:8787/api/channels/message",
         )
-        .current_dir(&installed.directory)
-        .status()
-        .context("starting channel plugin")?;
+        .current_dir(&installed.directory);
+    for (key, value) in environment {
+        process.env(key, value);
+    }
+    let status = process.status().context("starting channel plugin")?;
     if !status.success() {
         anyhow::bail!("channel plugin exited with {status}");
     }
