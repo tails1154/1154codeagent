@@ -109,7 +109,7 @@ enum Command {
     Trash { paths: Vec<PathBuf> },
     /// Stop the service and remove installed TailsCode state and binaries.
     Uninstall,
-    /// Update an installed binary from the executable currently being run.
+    /// Update from the latest GitHub release, or use --local for the running binary.
     Update(UpdateArgs),
     /// Manage the per-user TailsCode web service.
     Service {
