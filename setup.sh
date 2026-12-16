@@ -55,6 +55,7 @@ else
     binary="$temp_dir/tailscode"
     printf 'Downloading the latest TailsCode release for %s...\n' "$asset"
     curl -fsSL "$download_url" -o "$binary"
+    chmod +x "$binary"
 fi
 
 [[ -x "$binary" ]] || {
