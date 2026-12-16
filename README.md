@@ -11,7 +11,7 @@ and guided setup.
 ## Quick start
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/tails1154/tailscode/main/setup.sh | bash
+curl -fsSL https://github.com/tails1154/tailscode/releases/latest/download/setup.sh | bash
 ```
 
 The installer downloads the latest GitHub release, installs
