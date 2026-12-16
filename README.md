@@ -90,16 +90,18 @@ not injected into the TailsCode bridge.
 
 ## Plugins
 
-Plugins live in `~/.tailscode/plugins/<name>`. A plugin directory contains a
-`plugin.toml` manifest and an executable command. The command receives one JSON
-line such as `{"tool":"name","arguments":{...}}` on stdin and may return
-text or JSON on stdout. A minimal manifest is:
+Plugins live in `~/.tailscode/plugins/<name>`. New plugins are Python-based: a
+plugin directory contains a `plugin.toml` manifest and a Python entry point.
+The process receives one JSON line such as
+`{"tool":"name","arguments":{...}}` on stdin and may return text or JSON on
+stdout. A minimal manifest is:
 
 ```toml
 name = "example"
 version = "0.1.0"
 description = "Example local tool"
-command = "example.sh"
+command = "plugin.py"
+runtime = "python"
 
 [[tools]]
 name = "hello"
@@ -133,6 +135,18 @@ them with `tailscode plugins logs` or `GET /api/plugins/logs`.
 The Plugins view includes the same audit panel with a refresh button.
 It also includes a Create starter form for generating a new local plugin bundle.
 The on-disk audit log is rotated to the most recent 500 entries.
+
+## Channels and TailsCode Store
+
+Enabled plugins can declare `[[channels]]` adapters, including Discord. A
+channel plugin owns the transport and can route mentions to the agent through
+its declared tools; tokens and allowed channel IDs stay in local environment
+configuration. Channel messages and responses remain untrusted input.
+
+The Web UI's Channels and Store views, plus `tailscode store`, read the public
+catalog at [tails1154/tailscode-store](https://github.com/tails1154/tailscode-store)
+through raw GitHub content, with the GitHub Contents API as a fallback. Catalog
+entries are metadata and require review before installation.
 
 ## Workspace and memory
 
@@ -219,6 +233,9 @@ tailscode skills install PATH_TO_SKILL
 tailscode skills update PATH_TO_SKILL
 tailscode skills remove SKILL_NAME
 tailscode plugins init NAME [--output DIRECTORY]
+tailscode channels list
+tailscode channels run PLUGIN CHANNEL
+tailscode store [--json]
 tailscode memory "note to remember"
 tailscode shell "command"
 tailscode trash PATH...

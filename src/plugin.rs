@@ -26,11 +26,23 @@ pub struct Manifest {
     pub description: String,
     pub command: String,
     #[serde(default)]
+    pub runtime: Runtime,
+    #[serde(default)]
     pub args: Vec<String>,
     #[serde(default = "default_enabled")]
     pub enabled: bool,
     #[serde(default)]
     pub tools: Vec<Tool>,
+    #[serde(default)]
+    pub channels: Vec<Channel>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Runtime {
+    #[default]
+    Executable,
+    Python,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -40,6 +52,17 @@ pub struct Tool {
     pub description: String,
     #[serde(default = "default_schema")]
     pub input_schema: Value,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Channel {
+    pub name: String,
+    #[serde(default = "default_channel_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_schema")]
+    pub config_schema: Value,
 }
 
 #[derive(Clone, Debug)]
@@ -60,6 +83,10 @@ fn default_schema() -> Value {
     json!({"type":"object"})
 }
 
+fn default_channel_kind() -> String {
+    "custom".to_owned()
+}
+
 pub fn directory(state: &Path) -> PathBuf {
     state.join("plugins")
 }
@@ -75,7 +102,8 @@ pub fn init(output: &Path, name: &str, description: &str) -> Result<PathBuf> {
         name: name.to_owned(),
         version: "0.1.0".to_owned(),
         description: description.to_owned(),
-        command: "plugin.sh".to_owned(),
+        command: "plugin.py".to_owned(),
+        runtime: Runtime::Python,
         args: Vec::new(),
         enabled: true,
         tools: vec![Tool {
@@ -86,6 +114,7 @@ pub fn init(output: &Path, name: &str, description: &str) -> Result<PathBuf> {
                 "properties": {"name": {"type": "string"}}
             }),
         }],
+        channels: Vec::new(),
     };
     if let Err(error) = (|| -> Result<()> {
         fs::write(
@@ -93,17 +122,21 @@ pub fn init(output: &Path, name: &str, description: &str) -> Result<PathBuf> {
             toml::to_string_pretty(&manifest)?,
         )?;
         fs::write(
-            bundle.join("plugin.sh"),
-            r##"#!/bin/sh
-request=$(cat)
-name=$(printf '%s' "$request" | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-printf '%s\n' "Hello ${name:-from TailsCode}"
+            bundle.join("plugin.py"),
+            r##"#!/usr/bin/env python3
+import json
+import sys
+
+request = json.loads(sys.stdin.readline())
+arguments = request.get("arguments", {})
+name = arguments.get("name", "from TailsCode")
+print(f"Hello {name}")
 "##,
         )?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(bundle.join("plugin.sh"), fs::Permissions::from_mode(0o755))?;
+            fs::set_permissions(bundle.join("plugin.py"), fs::Permissions::from_mode(0o755))?;
         }
         Ok(())
     })() {
@@ -239,6 +272,65 @@ pub fn tools(state: &Path) -> Vec<(Installed, Tool)> {
         .collect()
 }
 
+pub fn channels(state: &Path) -> Vec<(Installed, Channel)> {
+    load_all(state)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|plugin| plugin.manifest.enabled)
+        .flat_map(|plugin| {
+            let channels = plugin.manifest.channels.clone();
+            channels
+                .into_iter()
+                .map(move |channel| (plugin.clone(), channel))
+        })
+        .collect()
+}
+
+pub fn run_channel(state: &Path, plugin_name: &str, channel_name: &str) -> Result<()> {
+    let installed = load_all(state)?
+        .into_iter()
+        .find(|plugin| plugin.manifest.enabled && plugin.manifest.name == plugin_name)
+        .context("channel plugin is not installed or enabled")?;
+    if !installed
+        .manifest
+        .channels
+        .iter()
+        .any(|channel| channel.name == channel_name)
+    {
+        anyhow::bail!("plugin channel is not declared: {channel_name}");
+    }
+    let command = if Path::new(&installed.manifest.command).is_absolute() {
+        PathBuf::from(&installed.manifest.command)
+    } else {
+        installed.directory.join(&installed.manifest.command)
+    };
+    let mut process = match installed.manifest.runtime {
+        Runtime::Python => {
+            let mut process = Command::new(if cfg!(windows) { "python" } else { "python3" });
+            process.arg(&command).args(&installed.manifest.args);
+            process
+        }
+        Runtime::Executable => {
+            let mut process = Command::new(command);
+            process.args(&installed.manifest.args);
+            process
+        }
+    };
+    let status = process
+        .env("TAILSCODE_CHANNEL", channel_name)
+        .env(
+            "TAILSCODE_URL",
+            "http://127.0.0.1:8787/api/channels/message",
+        )
+        .current_dir(&installed.directory)
+        .status()
+        .context("starting channel plugin")?;
+    if !status.success() {
+        anyhow::bail!("channel plugin exited with {status}");
+    }
+    Ok(())
+}
+
 pub fn qualified_name(plugin: &str, tool: &str) -> String {
     format!("plugin__{plugin}__{tool}")
 }
@@ -303,8 +395,19 @@ pub fn call(state: &Path, qualified: &str, arguments: &Value) -> Result<String> 
         }
         installed.directory.join(&installed.manifest.command)
     };
-    let mut child = Command::new(command)
-        .args(&installed.manifest.args)
+    let mut process = match installed.manifest.runtime {
+        Runtime::Python => {
+            let mut process = Command::new(if cfg!(windows) { "python" } else { "python3" });
+            process.arg(&command).args(&installed.manifest.args);
+            process
+        }
+        Runtime::Executable => {
+            let mut process = Command::new(command);
+            process.args(&installed.manifest.args);
+            process
+        }
+    };
+    let mut child = process
         .current_dir(&installed.directory)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -577,7 +680,7 @@ description = "Echo updated input"
         let manifest: Manifest =
             toml::from_str(&fs::read_to_string(bundle.join("plugin.toml")).unwrap()).unwrap();
         validate_manifest(&manifest).unwrap();
-        assert!(bundle.join("plugin.sh").is_file());
+        assert!(bundle.join("plugin.py").is_file());
         install(&bundle, temp.path()).unwrap();
         let output = call(
             temp.path(),
@@ -596,6 +699,7 @@ description = "Echo updated input"
             version: "1.0.0".to_owned(),
             description: String::new(),
             command: "../run.sh".to_owned(),
+            runtime: Runtime::Executable,
             args: Vec::new(),
             enabled: true,
             tools: vec![Tool {
@@ -603,6 +707,7 @@ description = "Echo updated input"
                 description: String::new(),
                 input_schema: default_schema(),
             }],
+            channels: Vec::new(),
         };
         assert!(validate_manifest(&manifest).is_err());
     }

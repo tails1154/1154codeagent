@@ -1,8 +1,14 @@
 # Changelog
 
-## 1.1.2 — 2026-12-16
+## 1.2.0 — 2026-12-16
 
 ### Added
+
+- Added Python-based plugin scaffolds with declared channel adapters.
+- Added Channels and TailsCode Store views to the Web UI, plus `tailscode
+  store [--json]`.
+- Created the public `tails1154/tailscode-store` catalog for plugins, Skills,
+  and channel packages, with raw GitHub and API fallback loading.
 
 - Added `setup.sh`, which installs the latest GitHub release to
   `/usr/local/bin/tailscode` and prints the command for interactive setup, with a
