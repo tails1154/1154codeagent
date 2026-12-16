@@ -120,6 +120,8 @@ Uploads show browser progress, can be cancelled in flight, and are capped at
 20 MiB per file and 100 MiB per request. Chat uploads also support dragging
 files into the conversation or pasting files from the clipboard. Press Enter
 for a new line and Ctrl/Cmd+Enter to send; the `?` button shows shortcuts.
+The Memory view also includes a profile card for the user's preferred name,
+detail level, and timezone, persisted locally in `USER.md`.
 
 The browser UI saves chats under `~/.tailscode/sessions`, can stop an active
 stream, and checkpoints interrupted

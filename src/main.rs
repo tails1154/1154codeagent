@@ -337,6 +337,10 @@ fn web_router(config: Arc<RwLock<Config>>) -> Router {
         .route("/api/diagnostics", get(get_diagnostics))
         .route("/api/memory/search", get(search_memory_api))
         .route("/api/memory", axum::routing::post(save_memory_api))
+        .route(
+            "/api/profile",
+            get(get_profile_api).post(update_profile_api),
+        )
         .route("/api/mcp/test", axum::routing::post(test_mcp_api))
         .route("/api/skills", get(list_skills_api))
         .route(
@@ -544,7 +548,7 @@ async fn get_capabilities(
             "upload_cancel",
             "session_pinning", "session_import_export", "runtime_diagnostics",
             "context_compaction", "live_runtime_status", "diagnostics_copy",
-            "upload_drag_drop", "upload_clipboard_paste"
+            "upload_drag_drop", "upload_clipboard_paste", "user_profile_ui"
         ]
     })))
 }
@@ -611,6 +615,20 @@ struct MemorySaveRequest {
     note: String,
     #[serde(default)]
     durable: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct UserProfile {
+    preferred_name: String,
+    detail_level: String,
+    timezone: String,
+}
+
+#[derive(Deserialize)]
+struct UserProfileUpdate {
+    preferred_name: String,
+    detail_level: String,
+    timezone: String,
 }
 
 #[derive(Deserialize)]
@@ -706,6 +724,56 @@ async fn save_memory_api(
     let result = save_agent_memory(&config, &request.note, request.durable)
         .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
     Ok(Json(json!({"status": result})))
+}
+
+async fn get_profile_api(
+    State(config): State<Arc<RwLock<Config>>>,
+) -> Result<Json<UserProfile>, (StatusCode, String)> {
+    let config = cloned_config(&config).ok_or((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "config lock poisoned".to_owned(),
+    ))?;
+    read_user_profile(&config.workspace)
+        .map(Json)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
+}
+
+async fn update_profile_api(
+    State(config): State<Arc<RwLock<Config>>>,
+    Json(request): Json<UserProfileUpdate>,
+) -> Result<Json<UserProfile>, (StatusCode, String)> {
+    let profile = UserProfile {
+        preferred_name: profile_field(&request.preferred_name, "preferred name")?,
+        detail_level: profile_field(&request.detail_level, "detail level")?,
+        timezone: profile_field(&request.timezone, "timezone")?,
+    };
+    let config = cloned_config(&config).ok_or((
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "config lock poisoned".to_owned(),
+    ))?;
+    write_user_profile(&config.workspace, &profile)
+        .map(|_| Json(profile))
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
+}
+
+fn profile_field(value: &str, label: &str) -> Result<String, (StatusCode, String)> {
+    let value = value.trim();
+    if value
+        .chars()
+        .any(|character| character == '\n' || character == '\r')
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!("{label} must be a single line"),
+        ));
+    }
+    if value.chars().count() > 200 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            format!("{label} is limited to 200 characters"),
+        ));
+    }
+    Ok(value.to_owned())
 }
 
 async fn test_mcp_api(
@@ -1852,6 +1920,51 @@ fn workspace_agent_name(workspace: &Path, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_owned())
 }
 
+const PROFILE_START: &str = "<!-- TAILSCODE PROFILE START -->";
+const PROFILE_END: &str = "<!-- TAILSCODE PROFILE END -->";
+
+fn read_user_profile(workspace: &Path) -> Result<UserProfile> {
+    let path = workspace.join("USER.md");
+    let contents = fs::read_to_string(path).unwrap_or_default();
+    let value = |label: &str| {
+        contents
+            .lines()
+            .find_map(|line| line.strip_prefix(label).map(str::trim))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    Ok(UserProfile {
+        preferred_name: value("- Preferred name:"),
+        detail_level: value("- Preferred detail level:"),
+        timezone: value("- Timezone:"),
+    })
+}
+
+fn write_user_profile(workspace: &Path, profile: &UserProfile) -> Result<()> {
+    fs::create_dir_all(workspace)?;
+    let path = workspace.join("USER.md");
+    let contents = fs::read_to_string(&path).unwrap_or_else(|_| "# User\n".to_owned());
+    let section = format!(
+        "{PROFILE_START}\n## About the user\n\n- Preferred name: {}\n- Preferred detail level: {}\n- Timezone: {}\n{PROFILE_END}\n",
+        profile.preferred_name, profile.detail_level, profile.timezone
+    );
+    let updated = if let (Some(start), Some(end)) =
+        (contents.find(PROFILE_START), contents.find(PROFILE_END))
+    {
+        let end = end + PROFILE_END.len();
+        format!(
+            "{}{}{}",
+            &contents[..start],
+            section.trim_end(),
+            &contents[end..]
+        )
+    } else {
+        format!("{}\n\n{}", contents.trim_end(), section.trim_end())
+    };
+    fs::write(path, format!("{updated}\n"))?;
+    Ok(())
+}
+
 fn finalize_bootstrap_workspace(workspace: &Path) -> Result<()> {
     let bootstrap = workspace.join("BOOTSTRAP.md");
     if bootstrap.exists() {
@@ -1938,7 +2051,7 @@ nav button{display:block;width:100%;text-align:left;border:0;background:transpar
 <script>
 const $=id=>document.getElementById(id),log=$('log');let input=$('message');let current=null,reasoning=null,busy=false,statusLine=null,configured=false,bootstrapStarted=false,agentDisplay='TailsCode';const sessionId=new URLSearchParams(location.search).get('session');
 document.querySelector('#settingsView .card .hint').textContent='Save the provider and model, then test the connection. Your agent chooses its name during the first bootstrap conversation.';
-const memoryTab=document.createElement('button');memoryTab.id='memoryTab';memoryTab.textContent='Memory';$('settingsTab').before(memoryTab);const memoryView=document.createElement('section');memoryView.id='memoryView';memoryView.className='view';memoryView.innerHTML='<div class="settings"><div class="card"><h2>Memory</h2><p class="hint">Search durable memory and saved chat messages, or add a note for the agent to remember.</p><form id="memorySearchForm" class="composer"><input id="memoryQuery" placeholder="Search memory and chats"><button class="button">Search</button></form><pre id="memoryResults" class="diagnostic-output">Search results will appear here.</pre></div><div class="card"><h2>Save a memory</h2><textarea id="memoryNote" rows="5" placeholder="A preference, decision, or useful fact"></textarea><label class="hint"><input id="memoryDurable" type="checkbox"> Also copy this note to durable MEMORY.md</label><div class="actions"><button id="saveMemory" class="button" type="button">Save memory</button><span id="memorySaved" class="saved"></span></div></div></div>';document.querySelector('main').insertBefore(memoryView,$('settingsView'));
+const memoryTab=document.createElement('button');memoryTab.id='memoryTab';memoryTab.textContent='Memory';$('settingsTab').before(memoryTab);const memoryView=document.createElement('section');memoryView.id='memoryView';memoryView.className='view';memoryView.innerHTML='<div class="settings"><div class="card"><h2>Your profile</h2><p class="hint">These facts help the agent address you and match your preferred level of detail. They are saved locally in USER.md.</p><div class="field"><label for="profileName">What should the agent call you?</label><input id="profileName" maxlength="200" placeholder="Your name"></div><div class="field"><label for="profileDetail">Preferred detail level</label><select id="profileDetail"><option value="">Not specified</option><option>Concise</option><option>Balanced</option><option>Detailed</option></select></div><div class="field"><label for="profileTimezone">Timezone</label><input id="profileTimezone" maxlength="200" placeholder="America/Chicago"></div><div class="actions"><button id="profileSave" class="button" type="button">Save profile</button><span id="profileSaved" class="saved"></span></div></div><div class="card"><h2>Memory</h2><p class="hint">Search durable memory and saved chat messages, or add a note for the agent to remember.</p><form id="memorySearchForm" class="composer"><input id="memoryQuery" placeholder="Search memory and chats"><button class="button">Search</button></form><pre id="memoryResults" class="diagnostic-output">Search results will appear here.</pre></div><div class="card"><h2>Save a memory</h2><textarea id="memoryNote" rows="5" placeholder="A preference, decision, or useful fact"></textarea><label class="hint"><input id="memoryDurable" type="checkbox"> Also copy this note to durable MEMORY.md</label><div class="actions"><button id="saveMemory" class="button" type="button">Save memory</button><span id="memorySaved" class="saved"></span></div></div></div>';document.querySelector('main').insertBefore(memoryView,$('settingsView'));
 const singleLineInput=input, multilineInput=document.createElement('textarea');multilineInput.id='message';multilineInput.rows=1;multilineInput.autocomplete='off';multilineInput.placeholder=singleLineInput.placeholder;multilineInput.title='Enter adds a new line. Ctrl/Cmd+Enter sends.';singleLineInput.replaceWith(multilineInput);input=multilineInput;input.addEventListener('keydown',event=>{if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();$('chatForm').requestSubmit()}});
 const shortcutHelp=document.createElement('div');shortcutHelp.className='shortcut-help';shortcutHelp.hidden=true;shortcutHelp.innerHTML='<div class="shortcut-card" role="dialog" aria-modal="true" aria-labelledby="shortcutTitle"><div class="actions" style="justify-content:space-between"><h2 id="shortcutTitle">Keyboard shortcuts</h2><button class="button" type="button" id="closeShortcuts">Close</button></div><div class="shortcut-row"><span>New line</span><span><kbd>Enter</kbd></span></div><div class="shortcut-row"><span>Send message</span><span><kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd></span></div><div class="shortcut-row"><span>Show this help</span><span><kbd>?</kbd></span></div><div class="shortcut-row"><span>Close dialogs</span><span><kbd>Esc</kbd></span></div></div>';document.body.append(shortcutHelp);$('shortcuts').onclick=()=>{shortcutHelp.hidden=false};$('closeShortcuts').onclick=()=>{shortcutHelp.hidden=true};shortcutHelp.onclick=event=>{if(event.target===shortcutHelp)shortcutHelp.hidden=true};document.addEventListener('keydown',event=>{if(event.key==='Escape')shortcutHelp.hidden=true;if(event.key==='?'&&!['INPUT','TEXTAREA'].includes(document.activeElement?.tagName)){event.preventDefault();shortcutHelp.hidden=false}});
 const stopTurn=document.createElement('button');stopTurn.id='stopTurn';stopTurn.className='button';stopTurn.type='button';stopTurn.textContent='Stop';stopTurn.disabled=true;$('chatForm').append(stopTurn);let intentionalClose=false;
@@ -1979,6 +2092,7 @@ document.addEventListener('keydown',event=>{if(!(event.ctrlKey||event.metaKey))r
 document.addEventListener('keydown',event=>{if(!(event.ctrlKey||event.metaKey)||!event.shiftKey||event.key.toLowerCase()!=='s')return;event.preventDefault();show('skills')});$('skillsTab').onclick=()=>show('skills');function loadSkills(){fetch('/api/skills').then(r=>r.json()).then(items=>{$('skillsList').replaceChildren(...(items.length?items.map(item=>{let card=document.createElement('div');card.className='card';card.style.marginTop='10px';let title=document.createElement('h3');title.textContent=item.name;let preview=document.createElement('pre');preview.className='diagnostic-output';preview.textContent=item.preview;card.append(title,preview);return card}):[Object.assign(document.createElement('p'),{className:'hint',textContent:'No skills installed.'})]))}).catch(e=>$('skillsList').textContent='Could not load skills: '+e.message)}$('skillInstallForm').onsubmit=e=>{e.preventDefault();let source=$('skillSource').value.trim();if(!source)return;$('skillStatus').textContent='Installing…';fetch('/api/skills/install',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source:source})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{$('skillSource').value='';$('skillStatus').textContent='Installed '+data.name;loadSkills()}).catch(e=>$('skillStatus').textContent='Install failed: '+e.message)};
 document.addEventListener('keydown',event=>{if(!(event.ctrlKey||event.metaKey)||!event.shiftKey||event.key.toLowerCase()!=='p')return;event.preventDefault();show('plugins')});$('pluginsTab').onclick=()=>show('plugins');function loadPlugins(){fetch('/api/plugins').then(r=>r.json()).then(items=>{$('pluginsList').replaceChildren(...(items.length?items.map(item=>{let card=document.createElement('div');card.className='card';card.style.marginTop='10px';let title=document.createElement('h3');title.textContent=item.name+' '+item.version;let desc=document.createElement('p');desc.className='hint';desc.textContent=(item.enabled?'Enabled':'Disabled')+' — '+(item.description||'No description');let tools=document.createElement('pre');tools.className='diagnostic-output';tools.textContent='Tools: '+item.tools.join(', ');let toggle=document.createElement('button');toggle.className='button';toggle.textContent=item.enabled?'Disable':'Enable';toggle.onclick=()=>fetch('/api/plugins/'+encodeURIComponent(item.name),{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({enabled:!item.enabled})}).then(()=>loadPlugins());let remove=document.createElement('button');remove.className='button';remove.textContent='Remove';remove.onclick=()=>{if(!confirm('Remove '+item.name+'?'))return;fetch('/api/plugins/'+encodeURIComponent(item.name),{method:'DELETE'}).then(()=>loadPlugins())};card.append(title,desc,tools,toggle,remove);return card}):[Object.assign(document.createElement('p'),{className:'hint',textContent:'No plugins installed.'})]))}).catch(e=>$('pluginsList').textContent='Could not load plugins: '+e.message)}$('pluginInstallForm').onsubmit=e=>{e.preventDefault();let source=$('pluginSource').value.trim();if(!source)return;$('pluginStatus').textContent='Installing…';fetch('/api/plugins/install',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({source:source})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{$('pluginSource').value='';$('pluginStatus').textContent='Installed '+data.name;loadPlugins()}).catch(e=>$('pluginStatus').textContent='Install failed: '+e.message)};
 $('memoryTab').onclick=()=>show('memory');$('memorySearchForm').onsubmit=e=>{e.preventDefault();let q=$('memoryQuery').value.trim();if(!q)return;$('memoryResults').textContent='Searching memory and chats...';fetch('/api/memory/search?q='+encodeURIComponent(q)).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>$('memoryResults').textContent=data.results).catch(e=>$('memoryResults').textContent='Search failed: '+e.message)};$('saveMemory').onclick=()=>{let note=$('memoryNote').value.trim();if(!note)return;$('saveMemory').disabled=true;fetch('/api/memory',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({note:note,durable:$('memoryDurable').checked})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>{$('memoryNote').value='';$('memorySaved').textContent='Saved';setTimeout(()=>$('memorySaved').textContent='',1800)}).catch(e=>$('memorySaved').textContent='Save failed: '+e.message).finally(()=>$('saveMemory').disabled=false)};
+function loadProfile(){fetch('/api/profile').then(r=>{if(!r.ok)throw Error('profile unavailable');return r.json()}).then(profile=>{$('profileName').value=profile.preferred_name||'';$('profileDetail').value=profile.detail_level||'';$('profileTimezone').value=profile.timezone||''}).catch(error=>$('profileSaved').textContent='Could not load profile: '+error.message)}$('profileSave').onclick=()=>{let button=$('profileSave');button.disabled=true;$('profileSaved').textContent='Saving…';fetch('/api/profile',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({preferred_name:$('profileName').value,detail_level:$('profileDetail').value,timezone:$('profileTimezone').value})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>{$('profileSaved').textContent='Saved locally';setTimeout(()=>$('profileSaved').textContent='',1800)}).catch(error=>$('profileSaved').textContent='Save failed: '+error.message).finally(()=>button.disabled=false)};loadProfile();
 $('processTab').onclick=()=>show('processes');function loadProcesses(){fetch('/api/processes').then(r=>r.json()).then(items=>{$('processList').replaceChildren(...(items.length?items.map(item=>{let card=document.createElement('div');card.className='card';card.style.marginTop='12px';let title=document.createElement('h3');title.textContent=(item.running?'● Running ':'○ Exited ')+item.id;title.title=item.command+'\n'+item.cwd;let command=document.createElement('p');command.className='hint';command.textContent=item.command+' · '+item.cwd;let output=document.createElement('pre');output.className='diagnostic-output';output.textContent=item.output||'(no new output)';let form=document.createElement('form');form.className='composer';let input=document.createElement('input');input.placeholder='Input to '+item.id;input.disabled=!item.running;let send=document.createElement('button');send.className='button';send.textContent='Send';send.disabled=!item.running;form.append(input,send);form.onsubmit=e=>{e.preventDefault();send.disabled=true;fetch('/api/processes/'+encodeURIComponent(item.id),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({input:input.value+'\n'})}).then(()=>{input.value='';loadProcesses()}).catch(()=>alert('Could not write to process')).finally(()=>send.disabled=!item.running)};let stop=document.createElement('button');stop.className='button';stop.type='button';stop.textContent=item.running?'Terminate':'Remove';stop.onclick=()=>{stop.disabled=true;if(!item.running){loadProcesses();return}fetch('/api/processes/'+encodeURIComponent(item.id),{method:'DELETE'}).then(loadProcesses).catch(()=>{stop.disabled=false;alert('Could not terminate process')})};card.append(title,command,output,form,stop);return card}):[Object.assign(document.createElement('p'),{className:'hint',textContent:'No active processes.'})]))}).catch(()=>{})}
 function startProcess(command,cwd){$('processStatus').textContent='Starting…';fetch('/api/processes',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({command:command,cwd:cwd||null})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(data=>{$('processCommand').value='';$('processStatus').textContent='Started '+data.id;loadProcesses()}).catch(e=>$('processStatus').textContent='Could not start: '+e.message)}$('processStartForm').onsubmit=e=>{e.preventDefault();let command=$('processCommand').value.trim();if(command)startProcess(command,$('processCwd').value.trim())};
 $('clearExited').onclick=()=>{let button=$('clearExited');button.disabled=true;fetch('/api/processes',{method:'DELETE'}).then(r=>{if(!r.ok)throw Error('clear failed');return r.json()}).then(data=>{$('processStatus').textContent='Removed '+data.removed+' exited process'+(data.removed===1?'':'es');loadProcesses()}).catch(e=>$('processStatus').textContent='Could not clear: '+e.message).finally(()=>button.disabled=false)};
@@ -2687,6 +2801,38 @@ mod approval_tests {
     #[test]
     fn web_router_accepts_all_parameterized_api_routes() {
         let _router = web_router(Arc::new(RwLock::new(config(SecurityProfile::Standard))));
+    }
+
+    #[test]
+    fn user_profile_round_trips_without_overwriting_user_notes() {
+        let workspace = tempfile::tempdir().unwrap();
+        fs::write(
+            workspace.path().join("USER.md"),
+            "# User\n\nKeep this project note.\n",
+        )
+        .unwrap();
+        let profile = UserProfile {
+            preferred_name: "tails1154".into(),
+            detail_level: "Detailed".into(),
+            timezone: "America/Chicago".into(),
+        };
+
+        write_user_profile(workspace.path(), &profile).unwrap();
+
+        assert_eq!(
+            read_user_profile(workspace.path()).unwrap().preferred_name,
+            "tails1154"
+        );
+        let contents = fs::read_to_string(workspace.path().join("USER.md")).unwrap();
+        assert!(contents.contains("Keep this project note."));
+        assert!(contents.contains("- Timezone: America/Chicago"));
+    }
+
+    #[test]
+    fn profile_fields_reject_newlines_and_bound_length() {
+        assert!(profile_field("two\nlines", "name").is_err());
+        assert!(profile_field(&"x".repeat(201), "name").is_err());
+        assert_eq!(profile_field("  concise  ", "detail").unwrap(), "concise");
     }
 
     #[test]

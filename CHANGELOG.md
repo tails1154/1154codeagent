@@ -4,6 +4,8 @@
 
 ### Added
 
+- Added a browser profile card for the user's preferred name, detail level, and
+  timezone. It persists locally in `USER.md` and is available from Memory.
 - Improved the browser composer with newline-first input, Ctrl/Cmd+Enter to
   send, and a keyboard-shortcuts dialog available from the `?` button.
 
