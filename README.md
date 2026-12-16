@@ -54,8 +54,8 @@ The terminal UI remains available with `tailscode chat --tui`.
 
 The Codex bridge exposes TailsCode's workspace, shell, persistent-process,
 memory, web, and configured MCP tools through the `tailscode` namespace.
-  TailsCode starts the Codex app-server automatically for each Codex turn; no
-  separate manual server process is required.
+TailsCode starts the Codex app-server automatically for each Codex turn; no
+separate manual server process is required.
 
 ## Built-in tools
 
@@ -115,12 +115,10 @@ manage plugins with `tailscode plugins install ./example`,
 `tailscode plugins list`, `tailscode plugins update ./example`, or `tailscode
 plugins remove example`; removal moves the bundle to the operating-system
 trash. The browser Plugins view provides the same operations, plus update and
-enable/disable
-controls. The
-CLI also supports `tailscode plugins enable example` and `tailscode plugins
-disable example`. Plugins run with the TailsCode
-user's permissions, so installation is an explicit trust decision. Their
-output is untrusted, bounded, and never treated as instructions.
+enable/disable controls. The CLI also supports `tailscode plugins enable
+example` and `tailscode plugins disable example`. Plugins run with the
+TailsCode user's permissions, so installation is an explicit trust decision.
+Their output is untrusted, bounded, and never treated as instructions.
 Every new workspace also receives a preinstalled `plugin-authoring` Skill. It
 teaches the agent the manifest, JSON-line protocol, review, testing, and
 approval workflow for building plugins; an existing local Skill is never
@@ -143,10 +141,25 @@ channel plugin owns the transport and can route mentions to the agent through
 its declared tools; tokens and allowed channel IDs stay in local environment
 configuration. Channel messages and responses remain untrusted input.
 
-The Web UI's Channels and Store views, plus `tailscode store`, read the public
+The Web UI's Channels and Store views, plus `tailscode store list`, read the public
 catalog at [tails1154/tailscode-store](https://github.com/tails1154/tailscode-store)
 through raw GitHub content, with the GitHub Contents API as a fallback. Catalog
-entries are metadata and require review before installation.
+entries are metadata and require review before installation. Install an entry
+with `tailscode store install NAME` or the Store view's review-and-install
+button; only HTTPS GitHub repositories and safe relative package paths are
+accepted.
+
+The reference Discord adapter is a Python package in the Store. After
+installing it, install `discord.py`, set `TAILSCODE_DISCORD_TOKEN` and
+`TAILSCODE_DISCORD_ALLOWED_CHANNEL_IDS`, then run:
+
+```sh
+tailscode channels run discord-channel discord
+```
+
+The adapter responds when the bot is mentioned. It sends message content to
+the local `/api/channels/message` bridge, and channel content is treated as
+untrusted input.
 
 ## Workspace and memory
 
@@ -174,13 +187,11 @@ Settings can be exported to or imported from a JSON backup in the Web UI;
 secrets and runtime verification state are excluded.
 
 The browser UI saves chats under `~/.tailscode/sessions`, can stop an active
-stream, and checkpoints interrupted
-streaming turns, generates titles,
-lists, searches, renames, pins, exports Markdown/JSON, imports JSON, and can
-move individual chats to the operating-system trash. Its Memory view searches
-chats and Markdown memory and saves durable notes. Its Processes view lists
-session entries with their last-updated time.
-interactive agent processes, can start policy-checked commands, accepts stdin,
+stream, checkpoints interrupted streaming turns, generates titles, lists,
+searches, renames, pins, and can move individual chats to the operating-system
+trash. Its Memory view searches chats and Markdown memory and saves durable
+notes. Its Processes view lists interactive agent processes with their
+last-updated time, can start policy-checked commands, accepts stdin,
 and can terminate them. Each process card shows its command, working directory,
 and live/exited state; exited sessions can be removed without trying to kill an
 already-finished child. The UI retains a bounded 64 KiB output tail per process
