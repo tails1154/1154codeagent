@@ -133,6 +133,8 @@ Rendered chat messages also have a Copy action for quickly reusing responses
 and code.
 The Markdown renderer includes unordered and ordered lists in addition to
 headings, links, emphasis, and fenced code.
+Settings can be exported to or imported from a JSON backup in the Web UI;
+secrets and runtime verification state are excluded.
 
 The browser UI saves chats under `~/.tailscode/sessions`, can stop an active
 stream, and checkpoints interrupted

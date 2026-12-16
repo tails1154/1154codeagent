@@ -14,6 +14,8 @@
 - Added Copy actions to rendered user and agent messages.
 - Added a one-click Discard draft control for restored chat drafts.
 - Improved Markdown rendering for ordered and unordered lists.
+- Added Web UI settings backup/import for provider, model, security, and MCP
+  configuration without exporting secrets or runtime state.
 - Improved the browser composer with newline-first input, Ctrl/Cmd+Enter to
   send, and a keyboard-shortcuts dialog available from the `?` button.
 
