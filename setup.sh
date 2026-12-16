@@ -14,11 +14,16 @@ for arg in "$@"; do
     fi
 done
 
-script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 temp_dir="$(mktemp -d)"
 trap 'rm -rf "$temp_dir"' EXIT
 
 if [[ "$from_source" == true ]]; then
+    source_path="${BASH_SOURCE[0]:-}"
+    [[ -n "$source_path" ]] || {
+        printf '%s\n' '--from-source must be run from a source checkout, not piped from stdin' >&2
+        exit 1
+    }
+    script_dir="$(cd -- "$(dirname -- "$source_path")" && pwd)"
     command -v cargo >/dev/null 2>&1 || {
         printf 'cargo is required for --from-source\n' >&2
         exit 1
