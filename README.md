@@ -235,7 +235,8 @@ tailscode skills remove SKILL_NAME
 tailscode plugins init NAME [--output DIRECTORY]
 tailscode channels list
 tailscode channels run PLUGIN CHANNEL
-tailscode store [--json]
+tailscode store list [--json]
+tailscode store install NAME
 tailscode memory "note to remember"
 tailscode shell "command"
 tailscode trash PATH...

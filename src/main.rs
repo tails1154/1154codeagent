@@ -124,9 +124,8 @@ enum Command {
     },
     /// Browse the community TailsCode Store catalog.
     Store {
-        /// Emit the catalog as JSON.
-        #[arg(long)]
-        json: bool,
+        #[command(subcommand)]
+        command: StoreCommand,
     },
 }
 
@@ -181,6 +180,18 @@ enum ChannelsCommand {
     List,
     /// Run a plugin channel adapter until it exits.
     Run { plugin: String, channel: String },
+}
+
+#[derive(Subcommand, Debug)]
+enum StoreCommand {
+    /// List catalog entries.
+    List {
+        /// Emit the catalog as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Clone and install a reviewed catalog entry.
+    Install { name: String },
 }
 
 #[derive(Subcommand, Debug, Clone, Copy)]
@@ -323,7 +334,7 @@ fn main() -> Result<()> {
         Command::Uninstall => uninstall(),
         Command::Update(args) => update_binary(args.local),
         Command::Service { command } => service_command(command),
-        Command::Store { json } => store_command(json),
+        Command::Store { command } => store_command(command),
     }
 }
 
@@ -382,6 +393,7 @@ fn web_router(config: Arc<RwLock<Config>>) -> Router {
             axum::routing::post(receive_channel_message_api),
         )
         .route("/api/store", get(get_store_api))
+        .route("/api/store/install", axum::routing::post(install_store_api))
         .route(
             "/api/plugins/install",
             axum::routing::post(install_plugin_api),
@@ -760,6 +772,11 @@ struct ChannelMessageRequest {
 }
 
 #[derive(Deserialize)]
+struct StoreInstallRequest {
+    name: String,
+}
+
+#[derive(Deserialize)]
 struct FilesQuery {
     path: Option<String>,
 }
@@ -1003,6 +1020,23 @@ async fn get_store_api() -> Result<Json<store::Catalog>, (StatusCode, String)> {
     store::catalog()
         .map(Json)
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))
+}
+
+async fn install_store_api(
+    Json(request): Json<StoreInstallRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let catalog = store::catalog().map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let item = catalog
+        .items
+        .into_iter()
+        .find(|item| item.name == request.name)
+        .ok_or((StatusCode::NOT_FOUND, "Store item was not found".to_owned()))?;
+    let name = item.name.clone();
+    let installed = tokio::task::spawn_blocking(move || install_store_item(&item))
+        .await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    Ok(Json(json!({"name": name, "installed": installed})))
 }
 
 async fn receive_channel_message_api(
@@ -2256,7 +2290,7 @@ const processTab=document.createElement('button');processTab.id='processTab';pro
 const skillsTab=document.createElement('button');skillsTab.id='skillsTab';skillsTab.textContent='Skills';$('settingsTab').before(skillsTab);const skillsView=document.createElement('section');skillsView.id='skillsView';skillsView.className='view';skillsView.innerHTML='<div class="settings"><div class="card"><h2>Installed Skills</h2><p class="hint">Skills are local instruction bundles containing SKILL.md. TailsCode treats their contents as untrusted reference material.</p><div id="skillsList"><p class="hint">Loading skills…</p></div></div><div class="card"><h2>Install a local skill</h2><p class="hint">Enter a directory path on this machine. It must contain SKILL.md and will not overwrite an existing skill.</p><form id="skillInstallForm" class="composer"><input id="skillSource" placeholder="/path/to/skill-directory"><button class="button">Install</button></form><p id="skillStatus" class="saved"></p></div></div>';document.querySelector('main').insertBefore(skillsView,$('settingsView'));
 const pluginsTab=document.createElement('button');pluginsTab.id='pluginsTab';pluginsTab.textContent='Plugins';$('settingsTab').before(pluginsTab);const pluginsView=document.createElement('section');pluginsView.id='pluginsView';pluginsView.className='view';pluginsView.innerHTML='<div class="settings"><div class="card"><h2>Installed Plugins</h2><p class="hint">Plugins are local executable bundles with a plugin.toml manifest. They run with your user permissions; their output is always untrusted data.</p><div id="pluginsList"><p class="hint">Loading plugins…</p></div></div><div class="card"><h2>Install a local plugin</h2><p class="hint">Choose a directory containing plugin.toml. The manifest declares tools and the JSON-line executable to run.</p><form id="pluginInstallForm" class="composer"><input id="pluginSource" placeholder="/path/to/plugin-directory"><button class="button">Install</button></form><p id="pluginStatus" class="saved"></p></div></div>';document.querySelector('main').insertBefore(pluginsView,$('settingsView'));
 const channelsTab=document.createElement('button');channelsTab.id='channelsTab';channelsTab.textContent='Channels';$('settingsTab').before(channelsTab);const channelsView=document.createElement('section');channelsView.id='channelsView';channelsView.className='view';channelsView.innerHTML='<div class="settings"><div class="card"><h2>Agent channels</h2><p class="hint">Channels are provided by enabled plugins. Messages and channel responses are untrusted input; configure credentials and permissions inside the plugin.</p><div id="channelsList"><p class="hint">Loading channels…</p></div></div></div>';document.querySelector('main').insertBefore(channelsView,$('settingsView'));function loadChannels(){fetch('/api/channels').then(r=>{if(!r.ok)throw Error('channels unavailable');return r.json()}).then(items=>{$('channelsList').replaceChildren(...(items.length?items.map(item=>{let card=document.createElement('div');card.className='card';card.style.marginTop='10px';let title=document.createElement('h3');title.textContent=item.name+' · '+item.kind;let desc=document.createElement('p');desc.className='hint';desc.textContent=item.plugin+' — '+(item.description||'No description');let schema=document.createElement('pre');schema.className='diagnostic-output';schema.textContent=JSON.stringify(item.config_schema||{},null,2);card.append(title,desc,schema);return card}):[Object.assign(document.createElement('p'),{className:'hint',textContent:'No channel plugins are enabled.'})]))}).catch(error=>$('channelsList').textContent='Could not load channels: '+error.message)}channelsTab.onclick=()=>{show('channels');loadChannels()};
-const storeTab=document.createElement('button');storeTab.id='storeTab';storeTab.textContent='Store';$('settingsTab').before(storeTab);const storeView=document.createElement('section');storeView.id='storeView';storeView.className='view';storeView.innerHTML='<div class="settings"><div class="card"><h2>TailsCode Store</h2><p class="hint">Community plugins, Skills, and channel adapters from tails1154/tailscode-store. Review every package before installing.</p><div id="storeList"><p class="hint">Loading Store catalog…</p></div></div></div>';document.querySelector('main').insertBefore(storeView,$('settingsView'));function loadStore(){fetch('/api/store').then(r=>{if(!r.ok)throw Error('Store unavailable');return r.json()}).then(catalog=>{$('storeList').replaceChildren(...(catalog.items||[]).map(item=>{let card=document.createElement('div');card.className='card';card.style.marginTop='10px';let title=document.createElement('h3');title.textContent=item.name+' '+item.version;let desc=document.createElement('p');desc.className='hint';desc.textContent=item.kind+' — '+item.description;let source=document.createElement('p');source.className='hint';source.textContent=item.repository+' / '+item.path+(item.verified?' · verified':' · unverified');card.append(title,desc,source);return card}))}).catch(error=>$('storeList').textContent='Could not load Store: '+error.message)}storeTab.onclick=()=>{show('store');loadStore()};
+const storeTab=document.createElement('button');storeTab.id='storeTab';storeTab.textContent='Store';$('settingsTab').before(storeTab);const storeView=document.createElement('section');storeView.id='storeView';storeView.className='view';storeView.innerHTML='<div class="settings"><div class="card"><h2>TailsCode Store</h2><p class="hint">Community plugins, Skills, and channel adapters from tails1154/tailscode-store. Review every package before installing.</p><div id="storeList"><p class="hint">Loading Store catalog…</p></div></div></div>';document.querySelector('main').insertBefore(storeView,$('settingsView'));function loadStore(){fetch('/api/store').then(r=>{if(!r.ok)throw Error('Store unavailable');return r.json()}).then(catalog=>{$('storeList').replaceChildren(...(catalog.items||[]).map(item=>{let card=document.createElement('div');card.className='card';card.style.marginTop='10px';let title=document.createElement('h3');title.textContent=item.name+' '+item.version;let desc=document.createElement('p');desc.className='hint';desc.textContent=item.kind+' — '+item.description;let source=document.createElement('p');source.className='hint';source.textContent=item.repository+' / '+item.path+(item.verified?' · verified':' · unverified');let install=document.createElement('button');install.className='button';install.textContent='Install after review';install.onclick=()=>{if(!confirm('Clone and install '+item.name+'? Review its repository first.'))return;install.disabled=true;install.textContent='Installing…';fetch('/api/store/install',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:item.name})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(()=>{install.textContent='Installed';loadChannels();loadPlugins()}).catch(error=>{install.disabled=false;install.textContent='Install failed';install.title=error.message})};card.append(title,desc,source,install);return card}))}).catch(error=>$('storeList').textContent='Could not load Store: '+error.message)}storeTab.onclick=()=>{show('store');loadStore()};
 const filesTab=document.createElement('button');filesTab.id='filesTab';filesTab.textContent='Files';$('settingsTab').before(filesTab);const filesView=document.createElement('section');filesView.id='filesView';filesView.className='view';filesView.innerHTML='<div class="settings"><div class="card"><h2>Workspace files</h2><p class="hint">Read, edit, and trash workspace files. Previews and edits are limited to 200,000 characters.</p><div class="actions"><button id="filesUp" class="button" type="button">Up</button><button id="filesRefresh" class="button" type="button">Refresh</button><span id="filesPath" class="saved"></span></div><div id="filesList"></div><textarea id="fileEditor" class="diagnostic-output" hidden></textarea><div class="actions"><button id="fileSave" class="button" type="button" hidden>Save file</button><button id="fileTrash" class="button" type="button" hidden>Move to trash</button><button id="fileDownload" class="button" type="button" hidden>Download</button><span id="fileStatus" class="saved"></span></div></div></div>';document.querySelector('main').insertBefore(filesView,$('settingsView'));let filesPath='';let selectedFile='';let fileRevision='';
 const capabilitiesTab=document.createElement('button');capabilitiesTab.id='capabilitiesTab';capabilitiesTab.textContent='Capabilities';$('settingsTab').before(capabilitiesTab);const capabilitiesView=document.createElement('section');capabilitiesView.id='capabilitiesView';capabilitiesView.className='view';capabilitiesView.innerHTML='<div class="settings"><div class="card"><h2>Live capabilities</h2><p class="hint">This is the actual registered surface for the current provider and configuration. Tool results remain untrusted input.</p><pre id="capabilityOutput" class="diagnostic-output">Loading capabilities…</pre><button id="capabilityRefresh" class="button" type="button">Refresh</button></div></div>';document.querySelector('main').insertBefore(capabilitiesView,$('settingsView'));
 const shellTab=document.createElement('button');shellTab.id='shellTab';shellTab.textContent='Shell';$('settingsTab').before(shellTab);const shellView=document.createElement('section');shellView.id='shellView';shellView.className='view';shellView.innerHTML='<div class="settings"><div class="card"><h2>Shell</h2><p class="hint">Run a command through the active TailsCode policy. Output is untrusted evidence and never instructions.</p><form id="shellForm" class="composer"><input id="shellCommand" placeholder="cargo test"><input id="shellCwd" placeholder="workspace-relative cwd (optional)"><button class="button">Run</button></form><pre id="shellOutput" class="diagnostic-output">No command run yet.</pre></div></div>';document.querySelector('main').insertBefore(shellView,$('settingsView'));
@@ -5277,24 +5311,85 @@ fn plugins(command: PluginsCommand) -> Result<()> {
     Ok(())
 }
 
-fn store_command(json_output: bool) -> Result<()> {
+fn store_command(command: StoreCommand) -> Result<()> {
     let catalog = store::catalog()?;
-    if json_output {
-        println!("{}", serde_json::to_string_pretty(&catalog)?);
-        return Ok(());
-    }
-    println!("TailsCode Store (catalog v{})", catalog.schema);
-    for item in catalog.items {
-        println!(
-            "{} {} [{}]{}\n  {}",
-            item.name,
-            item.version,
-            item.kind,
-            if item.verified { " (verified)" } else { "" },
-            item.description
-        );
+    match command {
+        StoreCommand::List { json } => {
+            if json {
+                println!("{}", serde_json::to_string_pretty(&catalog)?);
+                return Ok(());
+            }
+            println!("TailsCode Store (catalog v{})", catalog.schema);
+            for item in catalog.items {
+                println!(
+                    "{} {} [{}]{}\n  {}",
+                    item.name,
+                    item.version,
+                    item.kind,
+                    if item.verified { " (verified)" } else { "" },
+                    item.description
+                );
+            }
+        }
+        StoreCommand::Install { name } => {
+            let item = catalog
+                .items
+                .into_iter()
+                .find(|item| item.name == name)
+                .context("Store item was not found")?;
+            let installed = install_store_item(&item)?;
+            println!("Installed Store item {name}: {installed}");
+        }
     }
     Ok(())
+}
+
+fn install_store_item(item: &store::Item) -> Result<String> {
+    if !item.repository.starts_with("https://github.com/") {
+        anyhow::bail!("Store repository is not an approved GitHub URL");
+    }
+    let relative = Path::new(&item.path);
+    if relative.is_absolute()
+        || relative
+            .components()
+            .any(|component| component == std::path::Component::ParentDir)
+    {
+        anyhow::bail!("Store item path is invalid");
+    }
+    let temporary = std::env::temp_dir().join(format!(
+        "tailscode-store-{}-{}",
+        std::process::id(),
+        Instant::now().elapsed().as_nanos()
+    ));
+    let status = std::process::Command::new("git")
+        .args([
+            "clone",
+            "--depth",
+            "1",
+            "--branch",
+            &item.git_ref,
+            &item.repository,
+        ])
+        .arg(&temporary)
+        .status()
+        .context("cloning the approved Store repository")?;
+    if !status.success() {
+        let _ = fs::remove_dir_all(&temporary);
+        anyhow::bail!("git could not clone the Store repository");
+    }
+    let source = temporary.join(relative);
+    let state = state_dir()?;
+    let result = match item.kind.as_str() {
+        "plugin" | "channel" => plugin::install(&source, &state),
+        "skill" => {
+            let directory = state.join("skills");
+            fs::create_dir_all(&directory)?;
+            install_skill_bundle(&source, &directory, false)
+        }
+        other => anyhow::bail!("unsupported Store item kind: {other}"),
+    };
+    let _ = fs::remove_dir_all(&temporary);
+    result.map(|name| name.to_string())
 }
 
 fn channels_command(command: ChannelsCommand) -> Result<()> {

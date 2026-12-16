@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 — 2026-12-16
+## 1.2.1 — 2026-12-16
 
 ### Added
 
@@ -9,6 +9,7 @@
   store [--json]`.
 - Created the public `tails1154/tailscode-store` catalog for plugins, Skills,
   and channel packages, with raw GitHub and API fallback loading.
+- Added reviewed Store installation from both the CLI and Web UI.
 
 - Added `setup.sh`, which installs the latest GitHub release to
   `/usr/local/bin/tailscode` and prints the command for interactive setup, with a
