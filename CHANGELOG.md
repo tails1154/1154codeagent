@@ -8,6 +8,8 @@
   timezone. It persists locally in `USER.md` and is available from Memory.
 - Added browser controls for starting, restarting, and stopping the installed
   TailsCode user service from Settings.
+- Added per-session browser draft recovery so unsent chat text survives a
+  refresh and clears after submission.
 - Improved the browser composer with newline-first input, Ctrl/Cmd+Enter to
   send, and a keyboard-shortcuts dialog available from the `?` button.
 
