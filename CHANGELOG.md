@@ -13,6 +13,7 @@
 - Added a visible Reconnect control when the browser WebSocket goes offline.
 - Added Copy actions to rendered user and agent messages.
 - Added a one-click Discard draft control for restored chat drafts.
+- Improved Markdown rendering for ordered and unordered lists.
 - Improved the browser composer with newline-first input, Ctrl/Cmd+Enter to
   send, and a keyboard-shortcuts dialog available from the `?` button.
 
