@@ -17,6 +17,8 @@ curl -fsSL https://raw.githubusercontent.com/tails1154/tailscode/main/setup.sh |
 The installer downloads the latest GitHub release, installs
 `/usr/local/bin/tailscode`, and starts interactive setup. From a source
 checkout, use `./setup.sh --from-source` instead.
+GitHub releases publish Linux x86_64 and Windows x86_64 binaries; the shell
+installer is intended for Linux.
 
 Setup uses an arrow-key selector to configure the AI provider, discover and
 select a model, choose the permission mode, optionally save an Exa API key,
