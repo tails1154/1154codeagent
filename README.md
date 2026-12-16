@@ -126,6 +126,8 @@ The Settings runtime card can also start, restart, or stop the installed user
 service without leaving the browser.
 Unsent chat drafts are saved per session in the browser and restored after a
 refresh; they are removed when the message is submitted.
+If the WebSocket disconnects, the UI exposes a Reconnect button alongside its
+bounded automatic retry indicator.
 
 The browser UI saves chats under `~/.tailscode/sessions`, can stop an active
 stream, and checkpoints interrupted

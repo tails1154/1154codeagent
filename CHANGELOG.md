@@ -10,6 +10,7 @@
   TailsCode user service from Settings.
 - Added per-session browser draft recovery so unsent chat text survives a
   refresh and clears after submission.
+- Added a visible Reconnect control when the browser WebSocket goes offline.
 - Improved the browser composer with newline-first input, Ctrl/Cmd+Enter to
   send, and a keyboard-shortcuts dialog available from the `?` button.
 
