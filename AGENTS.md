@@ -16,7 +16,7 @@ currently no separate frontend assets.
 - `cargo check` performs a fast compile/type check.
 - `cargo test` runs the unit and policy/approval tests.
 - `make build` creates the optimized release binary at
-  `target/release/tailscode`.
+  `target/release/1154codeagent`.
 - `cargo run -- setup` configures a provider interactively.
 - `cargo run -- web --bind 127.0.0.1:8787` runs the local Web UI.
 

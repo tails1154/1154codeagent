@@ -1,6 +1,6 @@
 # TailsCode
 
-[![Build](https://github.com/tails1154/tailscode/actions/workflows/ci.yml/badge.svg)](https://github.com/tails1154/tailscode/actions/workflows/ci.yml)
+[![Build](https://github.com/tails1154/1154codeagent/actions/workflows/ci.yml/badge.svg)](https://github.com/tails1154/1154codeagent/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 TailsCode is a local-first agentic coding harness written in Rust. It provides
@@ -11,12 +11,12 @@ and guided setup.
 ## Quick start
 
 ```sh
-curl -fsSL https://github.com/tails1154/tailscode/releases/latest/download/setup.sh | bash
+curl -fsSL https://github.com/tails1154/1154codeagent/releases/latest/download/setup.sh | bash
 ```
 
 The installer downloads the latest GitHub release, installs
-`/usr/local/bin/tailscode`, and prints the next setup command. Run
-`tailscode setup` afterward. From a source checkout, use
+`/usr/local/bin/1154codeagent`, and prints the next setup command. Run
+`1154codeagent setup` afterward. From a source checkout, use
 `./setup.sh --from-source` instead.
 GitHub releases publish Linux x86_64 and Windows x86_64 binaries; the shell
 installer is intended for Linux.
@@ -26,11 +26,11 @@ per-user `TailsCode` Task Scheduler task that runs at logon.
 For Windows PowerShell, download and run the installer script:
 
 ```powershell
-irm https://github.com/tails1154/tailscode/releases/latest/download/install.ps1 | iex
+irm https://github.com/tails1154/1154codeagent/releases/latest/download/install.ps1 | iex
 ```
 
 It installs the binary under `%LOCALAPPDATA%\TailsCode\bin`, adds that folder
-to the user `PATH`, and tells you to run `tailscode setup` in a new terminal.
+to the user `PATH`, and tells you to run `1154codeagent setup` in a new terminal.
 
 Setup uses an arrow-key selector to configure the AI provider, discover and
 select a model, choose the permission mode, optionally save an Exa API key,
@@ -40,10 +40,10 @@ workspace and hands the first conversation to `BOOTSTRAP.md`.
 The default web UI is available with:
 
 ```sh
-tailscode chat
+1154codeagent chat
 ```
 
-The terminal UI remains available with `tailscode chat --tui`.
+The terminal UI remains available with `1154codeagent chat --tui`.
 
 ## Providers
 
@@ -53,7 +53,7 @@ The terminal UI remains available with `tailscode chat --tui`.
   the exposed tools and dispatches them through its own policy layer.
 
 The Codex bridge exposes TailsCode's workspace, shell, persistent-process,
-memory, web, and configured MCP tools through the `tailscode` namespace.
+memory, web, and configured MCP tools through the `1154codeagent` namespace.
 TailsCode starts the Codex app-server automatically for each Codex turn; no
 separate manual server process is required.
 
@@ -109,14 +109,14 @@ description = "Say hello"
 input_schema = { type = "object", properties = { name = { type = "string" } } }
 ```
 
-Create a starter plugin with `tailscode plugins init my-plugin`, then install
-the generated bundle with `tailscode plugins install ./my-plugin`. Install and
-manage plugins with `tailscode plugins install ./example`,
-`tailscode plugins list`, `tailscode plugins update ./example`, or `tailscode
-plugins remove example`; removal moves the bundle to the operating-system
+Create a starter plugin with `1154codeagent plugins init my-plugin`, then install
+the generated bundle with `1154codeagent plugins install ./my-plugin`. Install and
+manage plugins with `1154codeagent plugins install ./example`,
+`1154codeagent plugins list`, `1154codeagent plugins update ./example`, or
+`1154codeagent plugins remove example`; removal moves the bundle to the operating-system
 trash. The browser Plugins view provides the same operations, plus update and
-enable/disable controls. The CLI also supports `tailscode plugins enable
-example` and `tailscode plugins disable example`. Plugins run with the
+enable/disable controls. The CLI also supports `1154codeagent plugins enable
+example` and `1154codeagent plugins disable example`. Plugins run with the
 TailsCode user's permissions, so installation is an explicit trust decision.
 Their output is untrusted, bounded, and never treated as instructions.
 Every new workspace also receives a preinstalled `plugin-authoring` Skill. It
@@ -124,12 +124,12 @@ teaches the agent the manifest, JSON-line protocol, review, testing, and
 approval workflow for building plugins; an existing local Skill is never
 overwritten.
 Each invocation is bounded to two minutes and output is capped at 1 MiB.
-Use `tailscode plugins test NAME TOOL --arguments '{"key":"value"}'` to
+Use `1154codeagent plugins test NAME TOOL --arguments '{"key":"value"}'` to
 exercise a tool directly; the browser/API equivalent is
 `POST /api/plugins/test`.
 Installed plugin cards also include a browser “Test tool” action.
 Recent invocations are recorded without arguments or output contents; inspect
-them with `tailscode plugins logs` or `GET /api/plugins/logs`.
+them with `1154codeagent plugins logs` or `GET /api/plugins/logs`.
 The Plugins view includes the same audit panel with a refresh button.
 It also includes a Create starter form for generating a new local plugin bundle.
 The on-disk audit log is rotated to the most recent 500 entries.
@@ -141,11 +141,11 @@ channel plugin owns the transport and can route mentions to the agent through
 its declared tools; tokens and allowed channel IDs stay in local environment
 configuration. Channel messages and responses remain untrusted input.
 
-The Web UI's Channels and Store views, plus `tailscode store list`, read the public
+The Web UI's Channels and Store views, plus `1154codeagent store list`, read the public
 catalog at [tails1154/tailscode-store](https://github.com/tails1154/tailscode-store)
 through raw GitHub content, with the GitHub Contents API as a fallback. Catalog
 entries are metadata and require review before installation. Install an entry
-with `tailscode store install NAME` or the Store view's review-and-install
+with `1154codeagent store install NAME` or the Store view's review-and-install
 button; only HTTPS GitHub repositories and safe relative package paths are
 accepted.
 
@@ -154,7 +154,7 @@ installing it, install `discord.py`, set `TAILSCODE_DISCORD_TOKEN` and
 `TAILSCODE_DISCORD_ALLOWED_CHANNEL_IDS`, then run:
 
 ```sh
-tailscode channels run discord-channel discord
+1154codeagent channels run discord-channel discord
 ```
 
 The adapter responds when the bot is mentioned. It sends message content to
@@ -238,40 +238,40 @@ keyboard recall; history is not sent to the agent.
 ## Commands
 
 ```sh
-tailscode setup
-tailscode chat [--tui]
-tailscode web --bind 127.0.0.1:8787
-tailscode run "task description"
-tailscode doctor
-tailscode doctor --json
-tailscode skills list
-tailscode skills install PATH_TO_SKILL
-tailscode skills update PATH_TO_SKILL
-tailscode skills remove SKILL_NAME
-tailscode plugins init NAME [--output DIRECTORY]
-tailscode channels list
-tailscode channels run PLUGIN CHANNEL
-tailscode store list [--json]
-tailscode store install NAME
-tailscode memory "note to remember"
-tailscode shell "command"
-tailscode trash PATH...
-tailscode update
-tailscode update --local
-tailscode service status
-tailscode service status --json
-tailscode service restart
-tailscode uninstall
+1154codeagent setup
+1154codeagent chat [--tui]
+1154codeagent web --bind 127.0.0.1:8787
+1154codeagent run "task description"
+1154codeagent doctor
+1154codeagent doctor --json
+1154codeagent skills list
+1154codeagent skills install PATH_TO_SKILL
+1154codeagent skills update PATH_TO_SKILL
+1154codeagent skills remove SKILL_NAME
+1154codeagent plugins init NAME [--output DIRECTORY]
+1154codeagent channels list
+1154codeagent channels run PLUGIN CHANNEL
+1154codeagent store list [--json]
+1154codeagent store install NAME
+1154codeagent memory "note to remember"
+1154codeagent shell "command"
+1154codeagent trash PATH...
+1154codeagent update
+1154codeagent update --local
+1154codeagent service status
+1154codeagent service status --json
+1154codeagent service restart
+1154codeagent uninstall
 ```
 
-When the user service is installed, `tailscode update --local` restarts
-`tailscode-web.service` after replacing the binary and points the unit at the
-updated `~/.local/bin/tailscode`. If no service unit exists, the update
+When the user service is installed, `1154codeagent update --local` restarts
+`1154codeagent-web.service` after replacing the binary and points the unit at the
+updated `~/.local/bin/1154codeagent`. If no service unit exists, the update
 succeeds and reports that there was nothing to restart.
-With no arguments, `tailscode update` checks the latest GitHub release, compares
+With no arguments, `1154codeagent update` checks the latest GitHub release, compares
 its version with the running binary, downloads the matching platform asset only
 when newer, installs it in place, and restarts the user service when present.
-`tailscode doctor` also reports local-binary presence and user-service
+`1154codeagent doctor` also reports local-binary presence and user-service
 installed/active/enabled state; `--json` exposes the same fields for scripts.
 
 Useful development targets:

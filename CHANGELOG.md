@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.3 — 2026-12-16
+
+### Changed
+
+- Renamed the executable and product command to `1154codeagent`.
+- Renamed the GitHub repository to `tails1154/1154codeagent`.
+- Updated Linux, Windows, installer, release, and user-service names to match.
+
 ## 1.2.2 — 2026-12-16
 
 ### Added
@@ -19,11 +27,11 @@
 - Added reviewed Store installation from both the CLI and Web UI.
 
 - Added `setup.sh`, which installs the latest GitHub release to
-  `/usr/local/bin/tailscode` and prints the command for interactive setup, with a
+  `/usr/local/bin/1154codeagent` and prints the command for interactive setup, with a
   `--from-source` development fallback.
 - Added tagged-release automation for Linux release binaries.
 - The installer now stops after installation and tells users to run
-  `tailscode setup` explicitly.
+  `1154codeagent setup` explicitly.
 - Windows setup service installation now creates and starts a per-user Task
   Scheduler task at logon.
 - Added a preinstalled, non-overwriting `plugin-authoring` Skill to new

@@ -1,9 +1,13 @@
 [package]
-name = "tailscode"
-version = "1.2.2"
+name = "codeagent1154"
+version = "1.2.3"
 edition = "2024"
 license = "MIT"
 description = "A local-first agentic coding harness"
+
+[[bin]]
+name = "1154codeagent"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
