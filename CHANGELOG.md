@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Improved the browser composer with newline-first input, Ctrl/Cmd+Enter to
+  send, and a keyboard-shortcuts dialog available from the `?` button.
+
 ### Changed
 
 - Persistent process output now forwards partial chunks immediately instead of
