@@ -117,7 +117,8 @@ Runtime state is stored in `~/.tailscode`. A workspace contains identity and
 agent files such as `BOOTSTRAP.md`, `AGENTS.md`, `USER.md`, `SOUL.md`,
 `MEMORY.md`, daily `memory/*.md` notes, uploads, and installed skills.
 Uploads show browser progress, can be cancelled in flight, and are capped at
-20 MiB per file and 100 MiB per request.
+20 MiB per file and 100 MiB per request. Chat uploads also support dragging
+files into the conversation or pasting files from the clipboard.
 
 The browser UI saves chats under `~/.tailscode/sessions`, can stop an active
 stream, and checkpoints interrupted

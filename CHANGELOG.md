@@ -46,6 +46,8 @@
   including when the unit is not installed.
 - Added a live Settings system-status card with refresh and copy-to-JSON,
   backed by diagnostics fields for service, binary, provider, and processes.
+- Chat uploads now accept drag-and-drop and clipboard-pasted files while
+  retaining progress, cancellation, and existing size limits.
 - `tailscode update --local` now restarts the installed user web service after
   a successful binary update.
 - Local binary updates now stage and atomically swap the executable, avoiding a
