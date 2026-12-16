@@ -15,8 +15,9 @@ curl -fsSL https://github.com/tails1154/tailscode/releases/latest/download/setup
 ```
 
 The installer downloads the latest GitHub release, installs
-`/usr/local/bin/tailscode`, and starts interactive setup. From a source
-checkout, use `./setup.sh --from-source` instead.
+`/usr/local/bin/tailscode`, and prints the next setup command. Run
+`tailscode setup` afterward. From a source checkout, use
+`./setup.sh --from-source` instead.
 GitHub releases publish Linux x86_64 and Windows x86_64 binaries; the shell
 installer is intended for Linux.
 

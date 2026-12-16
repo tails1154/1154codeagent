@@ -8,6 +8,8 @@
   `/usr/local/bin/tailscode` and launches interactive setup, with a
   `--from-source` development fallback.
 - Added tagged-release automation for Linux release binaries.
+- The installer now stops after installation and tells users to run
+  `tailscode setup` explicitly.
 
 - Added a browser profile card for the user's preferred name, detail level, and
   timezone. It persists locally in `USER.md` and is available from Memory.

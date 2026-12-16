@@ -4,13 +4,13 @@ set -Eeuo pipefail
 repo="${TAILSCODE_REPO:-tails1154/tailscode}"
 install_path="/usr/local/bin/tailscode"
 from_source=false
-setup_args=()
 
 for arg in "$@"; do
     if [[ "$arg" == "--from-source" ]]; then
         from_source=true
     else
-        setup_args+=("$arg")
+        printf 'Unknown installer option: %s\n' "$arg" >&2
+        exit 2
     fi
 done
 
@@ -75,4 +75,5 @@ else
 fi
 
 printf 'Installed %s\n' "$install_path"
-exec "$install_path" setup "${setup_args[@]}"
+printf '%s\n' 'Run the interactive setup with:'
+printf '%s\n' '  tailscode setup'
