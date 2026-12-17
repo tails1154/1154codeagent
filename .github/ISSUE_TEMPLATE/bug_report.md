@@ -17,7 +17,7 @@ labels: bug
 
 ## Environment
 
-- TailsCode commit or version:
+- 1154codeagent commit or version:
 - Provider and model:
 - Operating system:
 

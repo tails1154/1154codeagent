@@ -28,7 +28,7 @@ if [[ "$from_source" == true ]]; then
         printf 'cargo is required for --from-source\n' >&2
         exit 1
     }
-    printf 'Building TailsCode from %s...\n' "$script_dir"
+    printf 'Building 1154codeagent from %s...\n' "$script_dir"
     cargo build --release --manifest-path "$script_dir/Cargo.toml"
     binary="$script_dir/target/release/1154codeagent"
 else
@@ -36,14 +36,14 @@ else
         Linux:x86_64|Linux:amd64) asset="1154codeagent-linux-x86_64" ;;
         Linux:aarch64|Linux:arm64) asset="1154codeagent-linux-aarch64" ;;
         *)
-            printf 'No published TailsCode binary for %s/%s. Re-run with --from-source.\n' \
+            printf 'No published 1154codeagent binary for %s/%s. Re-run with --from-source.\n' \
                 "$(uname -s)" "$(uname -m)" >&2
             exit 1
             ;;
     esac
 
     command -v curl >/dev/null 2>&1 || {
-        printf 'curl is required to download the latest TailsCode release\n' >&2
+        printf 'curl is required to download the latest 1154codeagent release\n' >&2
         exit 1
     }
     api_url="https://api.github.com/repos/${repo}/releases/latest"
@@ -53,13 +53,13 @@ else
         exit 1
     fi
     binary="$temp_dir/1154codeagent"
-    printf 'Downloading the latest TailsCode release for %s...\n' "$asset"
+    printf 'Downloading the latest 1154codeagent release for %s...\n' "$asset"
     curl -fsSL "$download_url" -o "$binary"
     chmod +x "$binary"
 fi
 
 [[ -x "$binary" ]] || {
-    printf 'TailsCode binary was not produced at %s\n' "$binary" >&2
+    printf '1154codeagent binary was not produced at %s\n' "$binary" >&2
     exit 1
 }
 

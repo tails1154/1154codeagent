@@ -153,7 +153,7 @@ fn remote_initialize(server: &ServerConfig) -> Result<RemoteSession> {
         &mut session,
         json!({
             "jsonrpc":"2.0", "id":1, "method":"initialize",
-            "params": {"protocolVersion":"2025-06-18", "capabilities":{}, "clientInfo":{"name":"tailscode","version":env!("CARGO_PKG_VERSION")}}
+            "params": {"protocolVersion":"2025-06-18", "capabilities":{}, "clientInfo":{"name":"1154codeagent","version":env!("CARGO_PKG_VERSION")}}
         }),
     )?;
     if response.get("error").is_some() {
@@ -231,7 +231,7 @@ fn initialize(session: &mut Session) -> Result<()> {
         session,
         json!({
             "jsonrpc":"2.0", "id":1, "method":"initialize",
-            "params": {"protocolVersion":"2024-11-05", "capabilities":{}, "clientInfo":{"name":"tailscode","version":env!("CARGO_PKG_VERSION")}}
+            "params": {"protocolVersion":"2024-11-05", "capabilities":{}, "clientInfo":{"name":"1154codeagent","version":env!("CARGO_PKG_VERSION")}}
         }),
     )?;
     response(session, 1)?;

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.5 — 2026-12-16
+
+### Changed
+
+- Removed the remaining legacy product-name references from source, UI, docs,
+  GitHub metadata, state paths, service names, and installer configuration.
+- Renamed the Store catalog repository reference to
+  `tails1154/1154codeagent-store`.
+
 ## 1.2.3 — 2026-12-16
 
 ### Changed
@@ -20,9 +29,9 @@
 - Fixed long chat titles overflowing the sidebar.
 
 - Added Python-based plugin scaffolds with declared channel adapters.
-- Added Channels and TailsCode Store views to the Web UI, plus `tailscode
+- Added Channels and 1154codeagent Store views to the Web UI, plus `1154codeagent
   store [--json]`.
-- Created the public `tails1154/tailscode-store` catalog for plugins, Skills,
+- Created the public `tails1154/1154codeagent-store` catalog for plugins, Skills,
   and channel packages, with raw GitHub and API fallback loading.
 - Added reviewed Store installation from both the CLI and Web UI.
 
@@ -35,8 +44,8 @@
 - Windows setup service installation now creates and starts a per-user Task
   Scheduler task at logon.
 - Added a preinstalled, non-overwriting `plugin-authoring` Skill to new
-  workspaces so agents can design, test, and review TailsCode plugins.
-- Added `tailscode update`, which checks GitHub releases and installs a newer
+  workspaces so agents can design, test, and review 1154codeagent plugins.
+- Added `1154codeagent update`, which checks GitHub releases and installs a newer
   matching platform binary when available.
 - Simplified the Web UI sidebar by removing export/import controls from the
   chat area.
@@ -44,7 +53,7 @@
   server configuration.
 - Started and reported the Codex app-server automatically when a Codex turn is
   requested.
-- Removed the redundant global-install prompt from `tailscode setup`; the
+- Removed the redundant global-install prompt from `1154codeagent setup`; the
   installer owns binary installation.
 - Removed completed-turn loaders from the Web UI instead of leaving empty
   status rows.
@@ -53,7 +62,7 @@
 - Added a browser profile card for the user's preferred name, detail level, and
   timezone. It persists locally in `USER.md` and is available from Memory.
 - Added browser controls for starting, restarting, and stopping the installed
-  TailsCode user service from Settings.
+  1154codeagent user service from Settings.
 - Added per-session browser draft recovery so unsent chat text survives a
   refresh and clears after submission.
 - Added a visible Reconnect control when the browser WebSocket goes offline.
@@ -94,7 +103,7 @@
 - Added direct plugin tool testing through the CLI and `/api/plugins/test`,
   with explicit JSON arguments and untrusted-result labeling.
 - Added a browser “Test tool” action to installed plugin cards.
-- Added bounded plugin execution audit logs (`tailscode plugins logs` and
+- Added bounded plugin execution audit logs (`1154codeagent plugins logs` and
   `GET /api/plugins/logs`) that omit arguments and output contents.
 - Added a refreshable execution-audit panel to the browser Plugins view.
 - Installed plugin cards now include a browser “Update” action backed by the
@@ -103,21 +112,21 @@
   counts for monitoring.
 - Plugin audit storage now rotates on write and retains only the latest 500
   entries.
-- `tailscode doctor` now reports local-binary presence and read-only user-service
+- `1154codeagent doctor` now reports local-binary presence and read-only user-service
   installed, active, and enabled state, including in `--json` output.
-- Added `tailscode service status --json` for script-friendly service checks,
+- Added `1154codeagent service status --json` for script-friendly service checks,
   including when the unit is not installed.
 - Added a live Settings system-status card with refresh and copy-to-JSON,
   backed by diagnostics fields for service, binary, provider, and processes.
 - Chat uploads now accept drag-and-drop and clipboard-pasted files while
   retaining progress, cancellation, and existing size limits.
-- `tailscode update --local` now restarts the installed user web service after
+- `1154codeagent update --local` now restarts the installed user web service after
   a successful binary update.
 - Local binary updates now stage and atomically swap the executable, avoiding a
   partially written target if copying is interrupted.
 - Local updates now repoint an existing user service unit to the updated local
   binary before daemon-reloading and restarting it.
-- Added `tailscode service start|stop|restart|status` for explicit user-service
+- Added `1154codeagent service start|stop|restart|status` for explicit user-service
   lifecycle management.
 - Browser chat with WebSocket streaming, Markdown rendering, reasoning and
   tool activity, loaders, multiline input, file uploads, and agent-name labels.
@@ -129,7 +138,7 @@
 - Guided arrow-key setup for llama-server and Codex app-server providers,
   model discovery, permission profiles, Exa configuration, provider testing,
   global installation, and service installation.
-- Codex app-server bridging with TailsCode-owned workspace, shell, process,
+- Codex app-server bridging with 1154codeagent-owned workspace, shell, process,
   memory, web, and MCP tools.
 - Dedicated file, shell, persistent-process, memory, Context.dev, Exa, and
   MCP integrations with untrusted-output boundaries.
@@ -143,7 +152,7 @@
 - Browser Skills view with manifest previews and non-overwriting local installs.
 - Skills now support staged update and trash-backed removal through the CLI and
   browser view.
-- Added `tailscode plugins init` to generate a valid, non-overwriting plugin
+- Added `1154codeagent plugins init` to generate a valid, non-overwriting plugin
   scaffold with a manifest and executable JSON-line example.
 - Added a browser Create starter plugin form backed by `/api/plugins/init`.
 - Plugin removal and replacement cleanup now use the operating-system trash
@@ -155,7 +164,7 @@
 - File editor optimistic revision checks to prevent stale browser edits from
   overwriting newer changes.
 - Live Capabilities view showing the actual registered tool and feature surface.
-- `tailscode doctor --json` for redacted machine-readable diagnostics.
+- `1154codeagent doctor --json` for redacted machine-readable diagnostics.
 - Browser Shell view using the same policy and workspace-CWD enforcement as the
   agent shell tool.
 - Browser Processes view can now start interactive commands through the same
@@ -185,7 +194,7 @@
   including under Allow All.
 - Workspace file operations reject symlink escapes unless the selected policy
   explicitly allows arbitrary paths.
-- Provider-native Codex tools remain disabled so TailsCode controls execution.
+- Provider-native Codex tools remain disabled so 1154codeagent controls execution.
 - Multipart uploads enforce a 100 MiB aggregate request cap in addition to the
   20 MiB per-file limit.
 - Browser uploads now show percentage progress while transferring.

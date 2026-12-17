@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-TailsCode is a Rust binary with the main CLI and Web UI in `src/main.rs`.
+1154codeagent is a Rust binary with the main CLI and Web UI in `src/main.rs`.
 Supporting modules are split by concern: `src/mcp.rs` for MCP integration,
 `src/plugin.rs` for plugins and audits, `src/policy.rs` for shell/deletion
 policy, and `src/process.rs` for interactive process management. Repository

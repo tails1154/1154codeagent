@@ -1,9 +1,9 @@
 $ErrorActionPreference = 'Stop'
 
 $repo = if ($env:CODEAGENT1154_REPO) { $env:CODEAGENT1154_REPO } else { 'tails1154/1154codeagent' }
-$installDir = Join-Path $env:LOCALAPPDATA 'TailsCode\bin'
+$installDir = Join-Path $env:LOCALAPPDATA '1154codeagent\bin'
 $installPath = Join-Path $installDir '1154codeagent.exe'
-$api = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ 'User-Agent' = 'TailsCode-installer' }
+$api = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ 'User-Agent' = '1154codeagent-installer' }
 $asset = $api.assets | Where-Object { $_.name -eq '1154codeagent-windows-x86_64.exe' } | Select-Object -First 1
 if (-not $asset) { throw 'The latest release has no Windows x86_64 binary.' }
 
