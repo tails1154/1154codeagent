@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.6 — 2026-12-17
+
+### Fixed
+
+- Codex app-server startup now resolves Codex installed in user-local paths
+  such as `~/.local/bin/codex`, which are commonly absent from service `PATH`.
+- Provider diagnostics and model discovery use the same Codex executable
+  resolver as live turns.
+
 ## 1.2.5 — 2026-12-16
 
 ### Changed

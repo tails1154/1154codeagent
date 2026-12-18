@@ -613,7 +613,7 @@ async fn get_diagnostics(
     let state =
         state_dir().map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let provider_available = match config.model.provider {
-        ProviderKind::CodexAppServer => std::process::Command::new("codex")
+        ProviderKind::CodexAppServer => std::process::Command::new(codex_executable())
             .arg("--version")
             .output()
             .map(|output| output.status.success())
@@ -2608,6 +2608,23 @@ fn codex_turn(config: &Config, system: &str, message: &str) -> Result<String> {
     Ok(response)
 }
 
+fn codex_executable() -> PathBuf {
+    if let Ok(value) = std::env::var("CODEX_BIN") {
+        let path = PathBuf::from(value);
+        if path.is_file() {
+            return path;
+        }
+    }
+    if let Some(home) = dirs::home_dir() {
+        for candidate in [home.join(".local/bin/codex"), home.join(".cargo/bin/codex")] {
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    PathBuf::from("codex")
+}
+
 fn codex_turn_input(history: &[serde_json::Value], message: &str) -> String {
     if history.is_empty() {
         return message.to_owned();
@@ -2647,7 +2664,7 @@ where
 {
     use std::io::BufReader;
     on_status("\0STATUS starting Codex app-server")?;
-    let mut child = std::process::Command::new("codex")
+    let mut child = std::process::Command::new(codex_executable())
         .args([
             "-c",
             "features.shell_tool=false",
@@ -5749,7 +5766,7 @@ fn prompt_model(provider: ProviderKind, llama_url: &str) -> String {
 fn discover_codex_models() -> Vec<String> {
     use std::io::BufReader;
     let fallback = vec!["default".to_owned()];
-    let Ok(mut child) = std::process::Command::new("codex")
+    let Ok(mut child) = std::process::Command::new(codex_executable())
         .arg("app-server")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
