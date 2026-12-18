@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-1154codeagent is a Rust binary with the main CLI and Web UI in `src/main.rs`.
+rookcode is a Rust binary with the main CLI and Web UI in `src/main.rs`.
 Supporting modules are split by concern: `src/mcp.rs` for MCP integration,
 `src/plugin.rs` for plugins and audits, `src/policy.rs` for shell/deletion
 policy, and `src/process.rs` for interactive process management. Repository
@@ -16,7 +16,7 @@ currently no separate frontend assets.
 - `cargo check` performs a fast compile/type check.
 - `cargo test` runs the unit and policy/approval tests.
 - `make build` creates the optimized release binary at
-  `target/release/1154codeagent`.
+  `target/release/rookcode`.
 - `cargo run -- setup` configures a provider interactively.
 - `cargo run -- web --bind 127.0.0.1:8787` runs the local Web UI.
 

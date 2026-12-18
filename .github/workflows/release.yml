@@ -33,15 +33,15 @@ jobs:
         run: cargo build --release --target x86_64-pc-windows-gnu
       - name: Prepare release asset
         run: |
-          cp target/release/1154codeagent target/release/1154codeagent-linux-x86_64
-          cp target/x86_64-pc-windows-gnu/release/1154codeagent.exe target/release/1154codeagent-windows-x86_64.exe
+          cp target/release/rookcode target/release/rookcode-linux-x86_64
+          cp target/x86_64-pc-windows-gnu/release/rookcode.exe target/release/rookcode-windows-x86_64.exe
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
           generate_release_notes: true
           files: |
-            target/release/1154codeagent-linux-x86_64
-            target/release/1154codeagent-windows-x86_64.exe
+            target/release/rookcode-linux-x86_64
+            target/release/rookcode-windows-x86_64.exe
             setup.sh
             install.ps1

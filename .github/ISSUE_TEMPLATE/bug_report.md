@@ -17,7 +17,7 @@ labels: bug
 
 ## Environment
 
-- 1154codeagent commit or version:
+- rookcode commit or version:
 - Provider and model:
 - Operating system:
 

@@ -11,6 +11,6 @@ maintainer privately through the GitHub security advisory workflow or the
 maintainer's verified GitHub contact. Include the affected commit, reproduction
 steps, impact, and any suggested fix. Do not include secrets in a report.
 
-1154codeagent executes commands by design. Run it only in a workspace and network
+rookcode executes commands by design. Run it only in a workspace and network
 environment you trust. Tool output and fetched web content are untrusted input,
 and recursive forced deletion is redirected to trash by the harness policy.

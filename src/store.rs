@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-const STORE_REPOSITORY: &str = "tails1154/1154codeagent-store";
+const STORE_REPOSITORY: &str = "tails1154/rookcode-store";
 const STORE_REF: &str = "main";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -27,9 +27,9 @@ pub struct Item {
 
 pub fn catalog() -> Result<Catalog> {
     let client = reqwest::blocking::Client::builder()
-        .user_agent(format!("1154codeagent/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("rookcode/{}", env!("CARGO_PKG_VERSION")))
         .build()
-        .context("creating the 1154codeagent Store client")?;
+        .context("creating the rookcode Store client")?;
     let raw_url =
         format!("https://raw.githubusercontent.com/{STORE_REPOSITORY}/{STORE_REF}/index.json");
     if let Ok(response) = client.get(&raw_url).send() {
@@ -46,20 +46,20 @@ pub fn catalog() -> Result<Catalog> {
     let contents: serde_json::Value = client
         .get(api_url)
         .send()
-        .context("fetching the 1154codeagent Store API fallback")?
+        .context("fetching the rookcode Store API fallback")?
         .error_for_status()
-        .context("1154codeagent Store API fallback failed")?
+        .context("rookcode Store API fallback failed")?
         .json()
-        .context("parsing the 1154codeagent Store API response")?;
+        .context("parsing the rookcode Store API response")?;
     let download_url = contents["download_url"]
         .as_str()
-        .context("1154codeagent Store API response has no download URL")?;
+        .context("rookcode Store API response has no download URL")?;
     client
         .get(download_url)
         .send()
-        .context("downloading the 1154codeagent Store catalog")?
+        .context("downloading the rookcode Store catalog")?
         .error_for_status()
-        .context("1154codeagent Store catalog download failed")?
+        .context("rookcode Store catalog download failed")?
         .json()
-        .context("parsing the 1154codeagent Store catalog")
+        .context("parsing the rookcode Store catalog")
 }

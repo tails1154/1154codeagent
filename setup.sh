@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-repo="${CODEAGENT1154_REPO:-tails1154/1154codeagent}"
-install_path="/usr/local/bin/1154codeagent"
+repo="${ROOKCODE_REPO:-tails1154/rookcode}"
+install_path="/usr/local/bin/rookcode"
 from_source=false
 
 for arg in "$@"; do
@@ -28,22 +28,22 @@ if [[ "$from_source" == true ]]; then
         printf 'cargo is required for --from-source\n' >&2
         exit 1
     }
-    printf 'Building 1154codeagent from %s...\n' "$script_dir"
+    printf 'Building rookcode from %s...\n' "$script_dir"
     cargo build --release --manifest-path "$script_dir/Cargo.toml"
-    binary="$script_dir/target/release/1154codeagent"
+    binary="$script_dir/target/release/rookcode"
 else
     case "$(uname -s):$(uname -m)" in
-        Linux:x86_64|Linux:amd64) asset="1154codeagent-linux-x86_64" ;;
-        Linux:aarch64|Linux:arm64) asset="1154codeagent-linux-aarch64" ;;
+        Linux:x86_64|Linux:amd64) asset="rookcode-linux-x86_64" ;;
+        Linux:aarch64|Linux:arm64) asset="rookcode-linux-aarch64" ;;
         *)
-            printf 'No published 1154codeagent binary for %s/%s. Re-run with --from-source.\n' \
+            printf 'No published rookcode binary for %s/%s. Re-run with --from-source.\n' \
                 "$(uname -s)" "$(uname -m)" >&2
             exit 1
             ;;
     esac
 
     command -v curl >/dev/null 2>&1 || {
-        printf 'curl is required to download the latest 1154codeagent release\n' >&2
+        printf 'curl is required to download the latest rookcode release\n' >&2
         exit 1
     }
     api_url="https://api.github.com/repos/${repo}/releases/latest"
@@ -52,14 +52,14 @@ else
         printf 'The latest release has no %s asset. Re-run with --from-source.\n' "$asset" >&2
         exit 1
     fi
-    binary="$temp_dir/1154codeagent"
-    printf 'Downloading the latest 1154codeagent release for %s...\n' "$asset"
+    binary="$temp_dir/rookcode"
+    printf 'Downloading the latest rookcode release for %s...\n' "$asset"
     curl -fsSL "$download_url" -o "$binary"
     chmod +x "$binary"
 fi
 
 [[ -x "$binary" ]] || {
-    printf '1154codeagent binary was not produced at %s\n' "$binary" >&2
+    printf 'rookcode binary was not produced at %s\n' "$binary" >&2
     exit 1
 }
 
@@ -76,4 +76,4 @@ fi
 
 printf 'Installed %s\n' "$install_path"
 printf '%s\n' 'Run the interactive setup with:'
-printf '%s\n' '  1154codeagent setup'
+printf '%s\n' '  rookcode setup'
