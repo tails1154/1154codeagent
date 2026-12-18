@@ -218,6 +218,9 @@ struct SetupArgs {
     /// OpenAI-compatible llama-server endpoint.
     #[arg(long)]
     llama_url: Option<String>,
+    /// API key for an OpenAI-compatible provider.
+    #[arg(long)]
+    api_key: Option<String>,
     /// Model identifier sent to llama-server.
     #[arg(long)]
     model: Option<String>,
@@ -277,6 +280,7 @@ struct ConfigUpdate {
     provider: Option<ProviderKind>,
     base_url: Option<String>,
     model: Option<String>,
+    api_key: Option<String>,
     security: Option<SecurityProfile>,
     mcp_servers: Option<Vec<mcp::ServerConfig>>,
 }
@@ -315,6 +319,7 @@ struct ModelConfig {
 enum ProviderKind {
     LlamaServer,
     CodexAppServer,
+    OpenAiCompatible,
 }
 
 fn main() -> Result<()> {
@@ -619,6 +624,7 @@ async fn get_diagnostics(
             .map(|output| output.status.success())
             .unwrap_or(false),
         ProviderKind::LlamaServer => true,
+        ProviderKind::OpenAiCompatible => !config.model.base_url.trim().is_empty(),
     };
     let active_processes = web_process_manager()
         .lock()
@@ -1707,6 +1713,8 @@ async fn get_config(
     let mut value = serde_json::to_value(config)
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     value["display_name"] = serde_json::Value::String(display_name);
+    value["api_key_configured"] =
+        serde_json::Value::Bool(load_openai_api_key().ok().flatten().is_some());
     Ok(Json(value))
 }
 
@@ -1731,6 +1739,14 @@ async fn update_config(
     }
     if let Some(value) = update.model.filter(|value| !value.trim().is_empty()) {
         config.model.model = value;
+    }
+    if let Some(value) = update.api_key.filter(|value| !value.trim().is_empty()) {
+        save_openai_api_key(&value).map_err(|error| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("saving OpenAI-compatible API key: {error}"),
+            )
+        })?;
     }
     if let Some(value) = update.security {
         config.security = value;
@@ -1767,10 +1783,18 @@ async fn get_models(
     ))?;
     let models = match config.model.provider {
         ProviderKind::CodexAppServer => discover_codex_models(),
-        ProviderKind::LlamaServer => {
+        ProviderKind::LlamaServer | ProviderKind::OpenAiCompatible => {
             let endpoint = format!("{}/models", config.model.base_url.trim_end_matches('/'));
-            reqwest::blocking::get(endpoint)
-                .ok()
+            let mut request = http_client().map(|client| client.get(endpoint)).ok();
+            if matches!(config.model.provider, ProviderKind::OpenAiCompatible) {
+                if let Ok(Some(key)) = load_openai_api_key() {
+                    if let Some(value) = request.take() {
+                        request = Some(value.bearer_auth(key));
+                    }
+                }
+            }
+            request
+                .and_then(|request| request.send().ok())
                 .and_then(|response| response.json::<serde_json::Value>().ok())
                 .and_then(|value| value["data"].as_array().cloned())
                 .map(|items| {
@@ -2242,13 +2266,18 @@ fn generate_session_title(config: &Config, user_message: &str, response: &str) -
         response.chars().take(2_000).collect::<String>()
     );
     let raw = match config.model.provider {
-        ProviderKind::LlamaServer => {
+        ProviderKind::LlamaServer | ProviderKind::OpenAiCompatible => {
             let endpoint = format!(
                 "{}/chat/completions",
                 config.model.base_url.trim_end_matches('/')
             );
-            let value: serde_json::Value = http_client()?
-                .post(endpoint)
+            let mut request = http_client()?.post(endpoint);
+            if matches!(config.model.provider, ProviderKind::OpenAiCompatible) {
+                if let Some(key) = load_openai_api_key()? {
+                    request = request.bearer_auth(key);
+                }
+            }
+            let value: serde_json::Value = request
                 .json(&serde_json::json!({
                     "model": config.model.model,
                     "messages": [
@@ -2381,11 +2410,18 @@ const draftKey='rookcode-draft-'+(sessionId||'new');const draftState=document.cr
 const discardDraft=document.createElement('button');discardDraft.className='button';discardDraft.type='button';discardDraft.textContent='Discard draft';discardDraft.hidden=!input.value;discardDraft.onclick=()=>{input.value='';try{localStorage.removeItem(draftKey)}catch(_){}draftState.textContent='';discardDraft.hidden=true;input.focus()};draftState.after(discardDraft);input.addEventListener('input',()=>{discardDraft.hidden=!input.value});$('chatForm').addEventListener('submit',()=>{discardDraft.hidden=true});
 const reconnectButton=document.createElement('button');reconnectButton.className='button';reconnectButton.type='button';reconnectButton.textContent='Reconnect';reconnectButton.hidden=true;reconnectButton.onclick=()=>{reconnectButton.disabled=true;reconnectButton.textContent='Reloading…';location.reload()};$('connection').parentElement.append(reconnectButton);ws.addEventListener('open',()=>{reconnectButton.hidden=true;reconnectButton.disabled=false;reconnectButton.textContent='Reconnect'});ws.addEventListener('close',()=>{if(!intentionalClose){reconnectButton.hidden=false;reconnectButton.disabled=false}});
 const messageCopyObserver=new MutationObserver(records=>{records.flatMap(record=>[...record.addedNodes]).filter(node=>node.nodeType===1).forEach(message=>{if(!message.classList.contains('msg')||message.classList.contains('status')||message.querySelector('.msg-copy'))return;const raw=message.querySelector('[data-raw]');if(!raw)return;const copy=document.createElement('button');copy.className='button msg-copy';copy.type='button';copy.style.cssText='margin-top:6px;font-size:12px;padding:4px 9px';copy.textContent='Copy';copy.title='Copy this message';copy.onclick=()=>{let task=navigator.clipboard?.writeText(raw.dataset.raw||raw.textContent||'');if(!task){copy.textContent='Copy unavailable';return}task.then(()=>{copy.textContent='Copied';setTimeout(()=>copy.textContent='Copy',1200)}).catch(()=>copy.textContent='Copy failed')};message.append(copy)})});messageCopyObserver.observe(log,{childList:true});
-const settingsBackup=document.createElement('div');settingsBackup.className='card';settingsBackup.innerHTML='<h2>Settings backup</h2><p class="hint">Export provider, model, security, and MCP settings for safekeeping. Local paths, verification state, and secrets are not included.</p><div class="actions"><button id="exportSettings" class="button" type="button">Export settings</button><button id="importSettings" class="button" type="button">Import settings</button><input id="settingsFile" type="file" accept="application/json,.json" hidden><span id="settingsBackupStatus" class="saved"></span></div>';document.querySelector('#settingsView .settings').append(settingsBackup);$('exportSettings').onclick=()=>{fetch('/api/config').then(r=>r.json()).then(config=>{let backup={format:'rookcode-settings',version:1,provider:config.model.provider,base_url:config.model.base_url,model:config.model.model,security:config.security,mcp_servers:config.mcp_servers||[]};let link=document.createElement('a');link.href=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:'application/json'}));link.download='rookcode-settings.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);$('settingsBackupStatus').textContent='Exported'}).catch(error=>$('settingsBackupStatus').textContent='Export failed: '+error.message)};$('importSettings').onclick=()=>$('settingsFile').click();$('settingsFile').onchange=()=>{let file=$('settingsFile').files[0];if(!file)return;$('settingsBackupStatus').textContent='Reading…';file.text().then(text=>{let backup=JSON.parse(text);if(backup.format!=='rookcode-settings'||backup.version!==1)throw Error('Not a rookcode settings backup');if(!['llama-server','codex-app-server'].includes(backup.provider))throw Error('Unsupported provider');if(!Array.isArray(backup.mcp_servers||[]))throw Error('MCP servers must be an array');return fetch('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({provider:backup.provider,base_url:backup.base_url,model:backup.model,security:backup.security,mcp_servers:backup.mcp_servers})})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(config=>{$('provider').value=config.model.provider;$('baseUrl').value=config.model.base_url;$('model').value=config.model.model;$('security').value=config.security;$('mcpServers').value=JSON.stringify(config.mcp_servers||[]);renderMcp(config.mcp_servers||[]);configured=false;$('settingsBackupStatus').textContent='Imported. Test connection next.'}).catch(error=>$('settingsBackupStatus').textContent='Import failed: '+error.message).finally(()=>$('settingsFile').value='')};
+const settingsBackup=document.createElement('div');settingsBackup.className='card';settingsBackup.innerHTML='<h2>Settings backup</h2><p class="hint">Export provider, model, security, and MCP settings for safekeeping. Local paths, verification state, and secrets are not included.</p><div class="actions"><button id="exportSettings" class="button" type="button">Export settings</button><button id="importSettings" class="button" type="button">Import settings</button><input id="settingsFile" type="file" accept="application/json,.json" hidden><span id="settingsBackupStatus" class="saved"></span></div>';document.querySelector('#settingsView .settings').append(settingsBackup);$('exportSettings').onclick=()=>{fetch('/api/config').then(r=>r.json()).then(config=>{let backup={format:'rookcode-settings',version:1,provider:config.model.provider,base_url:config.model.base_url,model:config.model.model,security:config.security,mcp_servers:config.mcp_servers||[]};let link=document.createElement('a');link.href=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:'application/json'}));link.download='rookcode-settings.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);$('settingsBackupStatus').textContent='Exported'}).catch(error=>$('settingsBackupStatus').textContent='Export failed: '+error.message)};$('importSettings').onclick=()=>$('settingsFile').click();$('settingsFile').onchange=()=>{let file=$('settingsFile').files[0];if(!file)return;$('settingsBackupStatus').textContent='Reading…';file.text().then(text=>{let backup=JSON.parse(text);if(backup.format!=='rookcode-settings'||backup.version!==1)throw Error('Not a rookcode settings backup');if(!['llama-server','open-ai-compatible','codex-app-server'].includes(backup.provider))throw Error('Unsupported provider');if(!Array.isArray(backup.mcp_servers||[]))throw Error('MCP servers must be an array');return fetch('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({provider:backup.provider,base_url:backup.base_url,model:backup.model,security:backup.security,mcp_servers:backup.mcp_servers})})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(config=>{$('provider').value=config.model.provider;$('baseUrl').value=config.model.base_url;$('model').value=config.model.model;$('security').value=config.security;$('mcpServers').value=JSON.stringify(config.mcp_servers||[]);renderMcp(config.mcp_servers||[]);configured=false;$('settingsBackupStatus').textContent='Imported. Test connection next.'}).catch(error=>$('settingsBackupStatus').textContent='Import failed: '+error.message).finally(()=>$('settingsFile').value='')};
 const discordConfigCard=document.createElement('div');discordConfigCard.className='card';discordConfigCard.innerHTML='<h2>Discord configuration</h2><p class="hint">The bot token is stored in ~/.rookcode/secrets.toml and is never returned to the browser. Application, server, and allowed channel IDs are stored there too.</p><div class="field"><label>Bot token <input id="discordToken" type="password" autocomplete="off" placeholder="Paste a new token; leave blank to keep the saved token"></label></div><div class="field"><label>Application ID <input id="discordApplicationId" placeholder="Discord application/client ID"></label></div><div class="field"><label>Server ID <input id="discordServerId" placeholder="Discord server/guild ID"></label></div><div class="field"><label>Allowed channel IDs <input id="discordAllowedChannels" placeholder="123..., 456..."></label></div><div class="actions"><button id="saveDiscord" class="button" type="button">Save Discord settings</button><span id="discordSaved" class="saved"></span></div>';channelsView.querySelector('.settings').append(discordConfigCard);function loadDiscordConfig(){fetch('/api/channels/discord').then(r=>r.json()).then(c=>{$('discordApplicationId').value=c.application_id||'';$('discordServerId').value=c.server_id||'';$('discordAllowedChannels').value=(c.allowed_channel_ids||[]).join(', ');$('discordToken').placeholder=c.bot_token_configured?'Saved token (leave blank to keep it)':'Paste bot token'}).catch(error=>$('discordSaved').textContent='Could not load Discord settings: '+error.message)}$('saveDiscord').onclick=()=>{let button=$('saveDiscord');button.disabled=true;$('discordSaved').textContent='Saving…';fetch('/api/channels/discord',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({bot_token:$('discordToken').value||null,application_id:$('discordApplicationId').value.trim(),server_id:$('discordServerId').value.trim(),allowed_channel_ids:$('discordAllowedChannels').value.split(',').map(x=>x.trim()).filter(Boolean)})}).then(r=>{if(!r.ok)return r.text().then(x=>{throw Error(x)});return r.json()}).then(c=>{$('discordToken').value='';$('discordToken').placeholder=c.bot_token_configured?'Saved token (leave blank to keep it)':'Paste bot token';$('discordSaved').textContent='Saved securely'}).catch(error=>$('discordSaved').textContent='Save failed: '+error.message).finally(()=>button.disabled=false)};loadDiscordConfig();
 addMcp.onclick=()=>renderMcp([...collectMcp(),{name:'',transport:'streamable-http',url:'',command:'',args:[],enabled:true}]);input.title='Enter sends. Shift+Enter adds a new line.';input.addEventListener('keydown',event=>{if(event.key!=='Enter')return;if(event.ctrlKey||event.metaKey){event.stopImmediatePropagation();return}if(!event.shiftKey){event.preventDefault();event.stopImmediatePropagation();$('chatForm').requestSubmit()}},true);shortcutHelp.querySelector('.shortcut-row').innerHTML='<span>New line</span><span><kbd>Shift</kbd> + <kbd>Enter</kbd></span>';shortcutHelp.querySelectorAll('.shortcut-row')[1].innerHTML='<span>Send message</span><span><kbd>Enter</kbd></span>';
 function replayWithConfirm(button,message){if(button.dataset.modalPass)return false;button.dataset.modalPass='pending';modalConfirm(message).then(ok=>{if(!ok){delete button.dataset.modalPass;return}button.dataset.modalPass='yes';const old=window.confirm;window.confirm=()=>true;button.click();window.confirm=old;delete button.dataset.modalPass});return true}function replayWithPrompt(button,message,value){if(button.dataset.modalPass)return false;button.dataset.modalPass='pending';modalPrompt(message,value).then(result=>{delete button.dataset.modalPass;if(result===null||result==='')return;button.dataset.modalPass='yes';const old=window.prompt;window.prompt=()=>result;button.click();window.prompt=old;delete button.dataset.modalPass});return true}document.addEventListener('click',event=>{const button=event.target.closest('button');if(!button||button.dataset.modalPass==='yes')return;const inSessions=button.closest('#sessionList');const inPlugins=button.closest('#pluginsList');const inSkills=button.closest('#skillsList');if(button.textContent==='Install after review'){event.preventDefault();event.stopImmediatePropagation();replayWithConfirm(button,'Clone and install this Store package after review?');return}if(button.id==='fileTrash'){event.preventDefault();event.stopImmediatePropagation();replayWithConfirm(button,'Move this file to the system trash?');return}if(inSessions&&button.textContent==='×'){event.preventDefault();event.stopImmediatePropagation();replayWithConfirm(button,'Move this chat to the system trash?');return}if((inPlugins||inSkills)&&button.textContent==='Remove'){event.preventDefault();event.stopImmediatePropagation();replayWithConfirm(button,'Move this item to the system trash?');return}if(inSessions&&button.textContent==='✎'){event.preventDefault();event.stopImmediatePropagation();const title=button.parentElement.querySelector('button')?.textContent||'';replayWithPrompt(button,'Chat name',title);return}if(inPlugins&&button.textContent==='Test tool'){event.preventDefault();event.stopImmediatePropagation();modalPrompt('Tool name','').then(tool=>{if(!tool)return;return modalPrompt('JSON arguments','{}').then(args=>{if(!args)return;button.dataset.modalPass='yes';const old=window.prompt;const values=[tool,args];window.prompt=()=>values.shift()||null;button.click();window.prompt=old;delete button.dataset.modalPass})});return}if((inPlugins||inSkills)&&button.title.startsWith('Replace this')){event.preventDefault();event.stopImmediatePropagation();replayWithPrompt(button,'Path to the updated local directory','');return}},true);
 const modal=document.createElement('dialog');modal.className='shortcut-card';modal.innerHTML='<form method="dialog"><h2 id="modalTitle"></h2><p id="modalMessage" class="hint"></p><input id="modalInput" class="field" style="display:none;width:100%" autocomplete="off"><div class="actions"><button id="modalCancel" class="button" value="cancel">Cancel</button><button id="modalOk" class="button" value="ok">OK</button></div></form>';document.body.append(modal);function modalAsk(title,message,inputValue=null,confirmMode=false){$('modalTitle').textContent=title;$('modalMessage').textContent=message;$('modalInput').style.display=inputValue===null?'none':'block';$('modalInput').value=inputValue===null?'':inputValue;$('modalCancel').style.display=confirmMode?'inline-block':'none';$('modalOk').textContent=confirmMode?'Confirm':'OK';modal.showModal();return new Promise(resolve=>{modal.querySelector('form').onsubmit=event=>{event.preventDefault();const value=$('modalInput').style.display==='none'?true:$('modalInput').value.trim();modal.close();resolve(value)}})}function modalAlert(message){modalAsk('rookcode',String(message)).catch(()=>{})}function modalConfirm(message){return modalAsk('Confirm action',String(message),null,true)}function modalPrompt(message,value=''){return modalAsk('rookcode',String(message),value,false)}window.alert=modalAlert;window.confirm=()=>false;window.prompt=()=>null;
+<script>
+const openAiOption=document.createElement('option');openAiOption.value='open-ai-compatible';openAiOption.textContent='OpenAI-compatible';$('provider').append(openAiOption);
+const apiKeyField=document.createElement('div');apiKeyField.className='field';apiKeyField.innerHTML='<label for="apiKey">API key <span class="hint">optional for local endpoints</span></label><input id="apiKey" type="password" autocomplete="off" placeholder="sk-…">';$('baseUrl').closest('.field').after(apiKeyField);
+function updateProviderFields(){const openai=$('provider').value==='open-ai-compatible';$('baseUrl').previousElementSibling.textContent=openai?'OpenAI-compatible API URL':'llama-server URL';$('baseUrl').placeholder=openai?'https://api.openai.com/v1':'http://127.0.0.1:8080/v1';$('apiKey').placeholder=openai?'Paste a new API key; leave blank to keep the saved key':'Not used for llama-server'}$('provider').addEventListener('change',updateProviderFields);updateProviderFields();
+const originalSave=$('save').onclick;$('save').onclick=()=>{let mcp;try{mcp=JSON.parse(mcpInput.value||'[]');if(!Array.isArray(mcp))throw Error('MCP servers must be a JSON array')}catch(e){$('saved').textContent=e.message;return}fetch('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({provider:$('provider').value,base_url:$('baseUrl').value,model:$('model').value,api_key:$('apiKey').value||null,security:$('security').value,mcp_servers:mcp})}).then(r=>{if(!r.ok)throw Error('save failed');return r.json()}).then(()=>{$('apiKey').value='';configured=false;$('saved').textContent='Saved. Test connection next.';setTimeout(()=>$('saved').textContent='',2200)}).catch(e=>$('saved').textContent=e.message)};
+fetch('/api/config').then(r=>r.json()).then(c=>{$('apiKey').placeholder=c.api_key_configured?'Saved key (leave blank to keep it)':'Paste API key (optional)'})
+</script>
 </script>"##;
 
 fn request_model_stream<F>(
@@ -2409,13 +2445,18 @@ where
         ],
         "stream": true,
     });
-    let response = http_client()?
-        .post(&endpoint)
+    let mut request = http_client()?.post(&endpoint);
+    if matches!(config.model.provider, ProviderKind::OpenAiCompatible) {
+        if let Some(key) = load_openai_api_key()? {
+            request = request.bearer_auth(key);
+        }
+    }
+    let response = request
         .json(&body)
         .send()
         .with_context(|| format!("connecting to {endpoint}"))?
         .error_for_status()
-        .context("llama-server returned an error")?;
+        .context("OpenAI-compatible provider returned an error")?;
     let mut reader = io::BufReader::new(response);
     let mut content = String::new();
     loop {
@@ -2502,7 +2543,9 @@ where
     F: FnMut(&str) -> Result<()>,
 {
     match config.model.provider {
-        ProviderKind::LlamaServer => request_model_stream(config, system, message, on_delta),
+        ProviderKind::LlamaServer | ProviderKind::OpenAiCompatible => {
+            request_model_stream(config, system, message, on_delta)
+        }
         ProviderKind::CodexAppServer => codex_turn_stream(config, system, message, on_delta),
     }
 }
@@ -3743,6 +3786,8 @@ struct Secrets {
     #[serde(default)]
     exa_api_key: Option<String>,
     #[serde(default)]
+    openai_api_key: Option<String>,
+    #[serde(default)]
     discord: Option<DiscordSecrets>,
 }
 
@@ -3779,12 +3824,41 @@ fn load_exa_key() -> Result<Option<String>> {
     Ok(secrets.exa_api_key.filter(|key| !key.trim().is_empty()))
 }
 
+fn load_openai_api_key() -> Result<Option<String>> {
+    if let Ok(key) = std::env::var("OPENAI_API_KEY") {
+        if !key.trim().is_empty() {
+            return Ok(Some(key));
+        }
+    }
+    let path = state_dir()?.join("secrets.toml");
+    if !path.exists() {
+        return Ok(None);
+    }
+    let secrets: Secrets = toml::from_str(&fs::read_to_string(path)?)?;
+    Ok(secrets.openai_api_key.filter(|key| !key.trim().is_empty()))
+}
+
 fn save_exa_key(key: &str) -> Result<()> {
     let state = state_dir()?;
     fs::create_dir_all(&state)?;
     let path = state.join("secrets.toml");
     let mut secrets = load_secrets()?.unwrap_or_default();
     secrets.exa_api_key = Some(key.to_owned());
+    fs::write(&path, toml::to_string(&secrets)?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+fn save_openai_api_key(key: &str) -> Result<()> {
+    let state = state_dir()?;
+    fs::create_dir_all(&state)?;
+    let path = state.join("secrets.toml");
+    let mut secrets = load_secrets()?.unwrap_or_default();
+    secrets.openai_api_key = Some(key.to_owned());
     fs::write(&path, toml::to_string(&secrets)?)?;
     #[cfg(unix)]
     {
@@ -4725,7 +4799,19 @@ fn setup(args: SetupArgs) -> Result<()> {
             .llama_url
             .unwrap_or_else(|| prompt("llama-server URL", "http://127.0.0.1:8080/v1")),
         ProviderKind::CodexAppServer => "codex://app-server".into(),
+        ProviderKind::OpenAiCompatible => args
+            .llama_url
+            .unwrap_or_else(|| prompt("OpenAI-compatible API URL", "https://api.openai.com/v1")),
     };
+    if matches!(provider, ProviderKind::OpenAiCompatible) && load_openai_api_key()?.is_none() {
+        let key = args
+            .api_key
+            .or_else(|| std::env::var("OPENAI_API_KEY").ok())
+            .or_else(prompt_openai_api_key);
+        if let Some(key) = key.filter(|value| !value.trim().is_empty()) {
+            save_openai_api_key(&key)?;
+        }
+    }
     let model = args
         .model
         .unwrap_or_else(|| prompt_model(provider, &llama_url));
@@ -5678,6 +5764,13 @@ fn prompt_exa_key() -> Option<String> {
         .filter(|key| !key.is_empty())
 }
 
+fn prompt_openai_api_key() -> Option<String> {
+    rpassword::prompt_password("OpenAI-compatible API key (optional; press Enter to skip): ")
+        .ok()
+        .map(|key| key.trim().to_owned())
+        .filter(|key| !key.is_empty())
+}
+
 fn prompt_yes_no(label: &str, default: bool) -> bool {
     let suffix = if default { "Y/n" } else { "y/N" };
     print!("{label} [{suffix}]: ");
@@ -5696,11 +5789,16 @@ fn prompt_yes_no(label: &str, default: bool) -> bool {
 fn prompt_provider() -> ProviderKind {
     match select_option(
         "Choose an AI provider",
-        &["llama-server".to_owned(), "codex-app-server".to_owned()],
+        &[
+            "llama-server".to_owned(),
+            "OpenAI-compatible".to_owned(),
+            "codex-app-server".to_owned(),
+        ],
     )
     .as_str()
     {
         "codex-app-server" => ProviderKind::CodexAppServer,
+        "OpenAI-compatible" => ProviderKind::OpenAiCompatible,
         _ => ProviderKind::LlamaServer,
     }
 }
@@ -5725,7 +5823,7 @@ fn prompt_security() -> SecurityProfile {
 fn prompt_model(provider: ProviderKind, llama_url: &str) -> String {
     let choices = match provider {
         ProviderKind::CodexAppServer => return choose_model(&discover_codex_models()),
-        ProviderKind::LlamaServer => {
+        ProviderKind::LlamaServer | ProviderKind::OpenAiCompatible => {
             let endpoint = format!("{}/models", llama_url.trim_end_matches('/'));
             let discovered = reqwest::blocking::get(endpoint)
                 .ok()

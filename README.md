@@ -48,6 +48,10 @@ The terminal UI remains available with `rookcode chat --tui`.
 ## Providers
 
 - `llama-server` through its OpenAI-compatible `/v1` API.
+- Generic `OpenAI-compatible` providers with a configurable `/v1`-style URL,
+  model, and optional bearer API key. Keys are stored locally in
+  `~/.rookcode/secrets.toml` with restricted permissions and are never sent to
+  the browser.
 - OpenAI Codex `app-server` as a model bridge. Codex's native shell,
   filesystem, browser, app, and plugin surfaces are disabled; rookcode owns
   the exposed tools and dispatches them through its own policy layer.

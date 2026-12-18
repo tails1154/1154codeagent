@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1 — 2026-12-18
+
+### Added
+
+- Added an OpenAI-compatible provider with configurable API URL, model, and
+  optional API key in setup and Web UI settings.
+
 ## 1.3.0 — 2026-12-18
 
 ### Changed
